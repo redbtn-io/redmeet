@@ -166,6 +166,27 @@ export const calendarConnectSchema = z.object({
 });
 export type CalendarConnect = z.infer<typeof calendarConnectSchema>;
 
+/** Create a new calendar on one of the host's own connections, from
+ *  Settings. The connectionId must be one google_accounts_list
+ *  returned under the host's stored credential, and the route
+ *  re-lists and checks before it creates anything, the same
+ *  ownership discipline as connect and selection saves. The new
+ *  calendar is created with the host's configured time zone. */
+export const calendarCreateSchema = z.object({
+  connectionId: z.string().min(1).max(200),
+  summary: z.string().trim().min(1).max(200),
+});
+export type CalendarCreate = z.infer<typeof calendarCreateSchema>;
+
+/** Delete a calendar on one of the host's own connections. Same
+ *  re-proof discipline as create: the connection must be the host's
+ *  and the calendar must exist on that connection's live list. */
+export const calendarDeleteSchema = z.object({
+  connectionId: z.string().min(1).max(200),
+  calendarId: z.string().min(1).max(1024),
+});
+export type CalendarDelete = z.infer<typeof calendarDeleteSchema>;
+
 export const meetingTypeInputSchema = z.object({
   slug: z
     .string()
