@@ -557,6 +557,10 @@ function CalendarCard({
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
   const [flowError, setFlowError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [newCalAccount, setNewCalAccount] = useState('');
+  const [newCalName, setNewCalName] = useState('redMeet bookings');
+  const [createBusy, setCreateBusy] = useState(false);
 
   // Load every connection and its calendars, plus the stored
   // selection, whenever the connection state changes. The server
@@ -711,6 +715,73 @@ function CalendarCard({
     }
   }
 
+  function openCreate() {
+    setFlowError(null);
+    const writeConn = writeKey.split('|')[0];
+    const fallback =
+      groups?.find((g) => g.connectionId === writeConn) ??
+      groups?.find((g) => g.isDefault) ??
+      groups?.[0];
+    setNewCalAccount(fallback?.connectionId ?? '');
+    setCreating(true);
+  }
+
+  async function createNewCalendar() {
+    setFlowError(null);
+    const name = newCalName.trim();
+    if (!name) {
+      setFlowError('Give the new calendar a name.');
+      return;
+    }
+    if (!newCalAccount) {
+      setFlowError('Pick which account the new calendar lives on.');
+      return;
+    }
+    setCreateBusy(true);
+    try {
+      const res = await fetch('/api/v0/calendar/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connectionId: newCalAccount, summary: name }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFlowError(data.error ?? 'Could not create that calendar. Try again.');
+        return;
+      }
+      const cal = data.calendar as {
+        connectionId: string;
+        calendarId: string;
+        summary: string;
+      };
+      const key = pairKey(cal.connectionId, cal.calendarId);
+      setGroups((prev) =>
+        (prev ?? []).map((g) =>
+          g.connectionId === cal.connectionId
+            ? {
+                ...g,
+                calendars: [
+                  ...g.calendars,
+                  { id: cal.calendarId, summary: cal.summary, primary: false, accessRole: 'owner' },
+                ],
+              }
+            : g,
+        ),
+      );
+      // Tick the new calendar and make it the write target locally,
+      // the same local-until-Save pattern as every other change in
+      // this card. The profile route keeps the write target inside
+      // the ticked set, so its own bookings block slots from here.
+      setSelected((prev) => (prev.includes(key) ? prev : [...prev, key]));
+      setWriteKey(key);
+      setCreating(false);
+      setNewCalName('redMeet bookings');
+      onSaved('Calendar created and picked as the write target. Press Save calendar to keep it.');
+    } finally {
+      setCreateBusy(false);
+    }
+  }
+
   const entriesNow = pickedEntries();
 
   return (
@@ -814,6 +885,74 @@ function CalendarCard({
               )}
             </select>
           </div>
+          {creating ? (
+            <div className="space-y-3 rounded-xl border border-border px-4 py-3">
+              <div>
+                <label className={labelCls} htmlFor="newCalAccount">New calendar lives on</label>
+                <select
+                  id="newCalAccount"
+                  className={inputCls}
+                  value={newCalAccount}
+                  onChange={(e) => setNewCalAccount(e.target.value)}
+                >
+                  {(groups ?? []).map((g) => (
+                    <option key={g.connectionId} value={g.connectionId}>
+                      {g.email}
+                      {g.isDefault ? ' (default)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="newCalName">Calendar name</label>
+                <input
+                  id="newCalName"
+                  className={inputCls}
+                  value={newCalName}
+                  maxLength={200}
+                  onChange={(e) => setNewCalName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void createNewCalendar();
+                    }
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => void createNewCalendar()}
+                  disabled={createBusy || !newCalName.trim()}
+                  className="rounded-xl bg-accent px-4 py-2 text-sm font-medium text-white transition hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
+                >
+                  {createBusy ? 'Creating...' : 'Create calendar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreating(false)}
+                  disabled={createBusy}
+                  className="rounded-xl border border-border px-4 py-2 text-sm text-text-secondary transition hover:text-text-primary disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <button
+                type="button"
+                onClick={openCreate}
+                className="text-sm text-text-secondary underline-offset-4 hover:text-text-primary hover:underline"
+              >
+                Create new calendar
+              </button>
+              <p className="mt-1 text-xs text-text-secondary">
+                Make a fresh calendar on one of your accounts, for example one just for
+                redMeet bookings, without leaving this page.
+              </p>
+            </div>
+          )}
           <p className="text-xs text-text-secondary">
             Time zone: {host.timeZone}. Booking windows: weekdays{' '}
             {formatTimeOfDay(host.availabilityWindows.weekday.start)} to{' '}
