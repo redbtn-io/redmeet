@@ -3,8 +3,9 @@ import { NextResponse } from 'next/server';
 import { gate, notFound } from '@/lib/api-gate';
 import { getDb } from '@/lib/db';
 import { ensureHost } from '@/lib/hosts';
+import { resolveMeetingSettings } from '@/lib/meeting-settings';
 import { recordingStateFor } from '@/lib/recording';
-import { roomPhase } from '@/lib/rooms';
+import { roomClosesAt, roomExtensionsLeft, roomPhase } from '@/lib/rooms';
 import { MeetBooking } from '@/models/meet-booking';
 
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,12 @@ export async function GET(
     // room already makes, so the host's indicator and the
     // start announcement are server driven like the guest's.
     recording: recordingStateFor(booking),
+    // What the host's Extend the room button says: when the
+    // room closes now, how much one press adds, and how many
+    // presses are left.
+    closesAt: roomClosesAt(booking).toISOString(),
+    extensionMinutes: resolveMeetingSettings(booking).extensionMinutes,
+    extensionsLeft: roomExtensionsLeft(booking),
     admission:
       state === 'none'
         ? null

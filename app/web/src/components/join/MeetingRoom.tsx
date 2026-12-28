@@ -14,6 +14,7 @@ import {
   Check,
   ChevronRight,
   Circle,
+  Clock,
   Link2,
   Mic,
   MicOff,
@@ -177,6 +178,11 @@ function formatElapsed(totalSeconds: number): string {
   const m = Math.floor(totalSeconds / 60);
   const s = totalSeconds % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+/** A clock time in the viewer's own zone. */
+function formatClock(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 function ShareStage({ share }: { share: ShareView }) {
@@ -433,6 +439,13 @@ export function MeetingRoom(props: MeetingRoomProps) {
     { identity: string | null; name: string }[]
   >([]);
   const [inviteCopied, setInviteCopied] = useState(false);
+  // The host's room extension (Epic 1, story 1.3.4), from the
+  // server like the recording state below.
+  const [extension, setExtension] = useState<{
+    closesAt: string;
+    minutes: number;
+    left: number;
+  } | null>(null);
   // Epic 6 recording: the state is the SERVER's (polled from
   // the booking), never this client's guess, so every
   // participant's indicator agrees and a late joiner sees
@@ -895,8 +908,16 @@ export function MeetingRoom(props: MeetingRoomProps) {
           admission?: { state: string; name: string } | null;
           admissions?: { identity: string; name: string; state: string }[];
           recording?: { status: string; startedAt: string | null };
+          closesAt: string;
+          extensionMinutes: number;
+          extensionsLeft: number;
         };
         if (cancelled) return;
+        setExtension({
+          closesAt: data.closesAt,
+          minutes: data.extensionMinutes,
+          left: data.extensionsLeft,
+        });
         const fromList = (data.admissions ?? [])
           .filter((a) => a.state === 'waiting')
           .map((a) => ({ identity: a.identity as string | null, name: a.name }));
@@ -1039,6 +1060,31 @@ export function MeetingRoom(props: MeetingRoomProps) {
         : 'Everyone else is already muted',
     );
     sync();
+  }
+
+  /**
+   * Keep the room open longer. The minutes and the count are
+   * enforced server side; this carries the ask and says what
+   * came of it.
+   */
+  async function extendRoom() {
+    try {
+      const res = await fetch(`/api/v0/bookings/${props.bookingId}/extend-room`, {
+        method: 'POST',
+      });
+      const data = (await res.json().catch(() => ({}))) as { closesAt?: string; error?: string };
+      const closesAt = data.closesAt;
+      if (!res.ok || !closesAt) {
+        pushToast(
+          typeof data.error === 'string' ? data.error : 'That did not work. Try again.',
+        );
+        return;
+      }
+      setExtension((prev) => prev && { ...prev, closesAt, left: prev.left - 1 });
+      pushToast(`The room now stays open until ${formatClock(closesAt)}`);
+    } catch {
+      pushToast('That did not work. Check your connection and try again.');
+    }
   }
 
   async function endMeeting() {
@@ -1682,6 +1728,18 @@ export function MeetingRoom(props: MeetingRoomProps) {
               trailing={
                 inviteCopied ? <Check className="h-4 w-4 text-emerald-400" aria-hidden /> : undefined
               }
+            />
+          )}
+          {props.isHost && extension && extension.left > 0 && (
+            <SheetRow
+              data-testid="extend-room-button"
+              icon={<Clock className="h-4 w-4" aria-hidden />}
+              label="Extend the room"
+              detail={`Adds ${extension.minutes} minutes. Closes at ${formatClock(extension.closesAt)} now.`}
+              onClick={() => {
+                setSheet(null);
+                void extendRoom();
+              }}
             />
           )}
           {props.isHost && (

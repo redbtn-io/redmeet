@@ -579,6 +579,20 @@ export async function mintRoomTokenForBooking(
   };
 }
 
+function extensionsUsed(
+  booking: Pick<MeetBookingDoc, 'roomExtensionsUsed' | 'roomExtended'>,
+): number {
+  return booking.roomExtensionsUsed ?? (booking.roomExtended ? 1 : 0);
+}
+
+/** How many extensions the host can still use on this booking. */
+export function roomExtensionsLeft(
+  booking: Pick<MeetBookingDoc, 'roomExtensionsUsed' | 'roomExtended' | 'extensionsAllowed'>,
+): number {
+  const { extensionsAllowed } = resolveMeetingSettings(booking);
+  return Math.max(0, extensionsAllowed - extensionsUsed(booking));
+}
+
 /**
  * The host's extension: push roomExpiresAt later by the
  * booking's extension minutes, up to the booking's extension
@@ -595,7 +609,7 @@ export async function extendBookingRoom(
     throw new RoomExtendError('booking_cancelled', 'This booking was cancelled');
   }
   const settings = resolveMeetingSettings(booking);
-  const used = booking.roomExtensionsUsed ?? (booking.roomExtended ? 1 : 0);
+  const used = extensionsUsed(booking);
   if (used >= settings.extensionsAllowed) {
     throw new RoomExtendError(
       'already_extended',
