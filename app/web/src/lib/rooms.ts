@@ -599,7 +599,8 @@ export function roomExtensionsLeft(
  * count (Epic 5 settings; defaults 30 minutes, once).
  * Extending from before the room opens is allowed (it moves the
  * close, never the open); extending a cancelled or already closed
- * room is not. Returns the new expiry.
+ * room is not, whether its time ran out or the host ended the
+ * meeting. Returns the new expiry.
  */
 export async function extendBookingRoom(
   booking: HydratedDocument<MeetBookingDoc>,
@@ -620,11 +621,10 @@ export async function extendBookingRoom(
           : `This room has already been extended ${used} times`,
     );
   }
-  const closesAt = roomClosesAt(booking);
-  if (now.getTime() > closesAt.getTime()) {
+  if (roomPhase(booking, now) === 'closed') {
     throw new RoomExtendError('room_closed', 'This room has already closed');
   }
-  const next = new Date(closesAt.getTime() + settings.extensionMinutes * 60 * 1000);
+  const next = new Date(roomClosesAt(booking).getTime() + settings.extensionMinutes * 60 * 1000);
   booking.roomExpiresAt = next;
   booking.roomExtensionsUsed = used + 1;
   booking.roomExtended = true;
