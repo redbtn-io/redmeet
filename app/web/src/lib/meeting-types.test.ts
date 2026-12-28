@@ -1,5 +1,5 @@
 /**
- * Deleting a meeting type, through the real routes.
+ * Changing and deleting a meeting type, through the real routes.
  *
  * Integration tests against a real MongoDB (TEST_MONGODB_URI,
  * skips without it, own database names like the other suites).
@@ -11,6 +11,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { meetingTypeInputSchema, meetingTypePatchSchema, profilePatchSchema } from '@redmeet/core';
+
 const TEST_URI = process.env.TEST_MONGODB_URI;
 
 function ownDbUri(uri: string, name: string): string {
@@ -19,7 +21,28 @@ function ownDbUri(uri: string, name: string): string {
   return `${trimmed}/${name}${query ? `?${query}` : ''}`;
 }
 
-describe.skipIf(!TEST_URI)('deleting a meeting type', () => {
+describe('defaults', () => {
+  it('stay out of a change', () => {
+    expect(meetingTypePatchSchema.parse({})).toStrictEqual({});
+    expect(meetingTypePatchSchema.parse({ recordAutomatically: true })).toStrictEqual({
+      recordAutomatically: true,
+    });
+    expect(profilePatchSchema.parse({})).toStrictEqual({});
+  });
+
+  it('are given to a new meeting type', () => {
+    expect(meetingTypeInputSchema.parse({ slug: 'intro', name: 'Intro call' })).toStrictEqual({
+      slug: 'intro',
+      name: 'Intro call',
+      description: '',
+      lengthMinutes: 30,
+      active: true,
+      entryMode: 'open',
+    });
+  });
+});
+
+describe.skipIf(!TEST_URI)('changing and deleting a meeting type', () => {
   let mongoose: typeof import('mongoose').default;
   let rooms: typeof import('@/lib/rooms');
   let typesRoute: typeof import('@/app/api/v0/meeting-types/route');
@@ -159,5 +182,20 @@ describe.skipIf(!TEST_URI)('deleting a meeting type', () => {
     const type = (await MeetType.findOne({ hostId: host._id, slug: 'unused' }))!;
     expect((await typeRoute.DELETE(asHost('DELETE'), byId(type._id))).status).toBe(200);
     expect(await MeetType.exists({ _id: type._id })).toBeNull();
+  });
+
+  it('keeps every setting that a change does not name', async () => {
+    const kept = {
+      description: 'An hour on your plan',
+      lengthMinutes: 60,
+      active: false,
+      entryMode: 'waiting_room',
+    };
+    const made = await typesRoute.POST(asHost('POST', { slug: 'consult', name: 'Consult', ...kept }));
+    const { meetingType } = (await made.json()) as { meetingType: { id: string } };
+
+    const res = await typeRoute.PATCH(asHost('PATCH', { participantLimit: 4 }), byId(meetingType.id));
+    expect(res.status).toBe(200);
+    expect(await MeetType.findById(meetingType.id).lean()).toMatchObject({ ...kept, participantLimit: 4 });
   });
 });

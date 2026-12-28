@@ -231,7 +231,20 @@ export const meetingTypeInputSchema = z.object({
 });
 export type MeetingTypeInput = z.infer<typeof meetingTypeInputSchema>;
 
-export const meetingTypePatchSchema = meetingTypeInputSchema.partial();
+/**
+ * A change to a meeting type: exactly the keys that were sent. The
+ * defaults above have to come off for it. zod fills a default in for
+ * a missing key even under .partial(), so a change to one setting
+ * would write the other four back to what a new type starts with.
+ */
+export const meetingTypePatchSchema = meetingTypeInputSchema
+  .extend({
+    description: meetingTypeInputSchema.shape.description.unwrap(),
+    lengthMinutes: meetingTypeInputSchema.shape.lengthMinutes.unwrap(),
+    active: meetingTypeInputSchema.shape.active.unwrap(),
+    entryMode: meetingTypeInputSchema.shape.entryMode.unwrap(),
+  })
+  .partial();
 export type MeetingTypePatch = z.infer<typeof meetingTypePatchSchema>;
 
 /**
