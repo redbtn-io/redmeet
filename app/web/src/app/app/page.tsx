@@ -409,7 +409,10 @@ export default function Dashboard() {
                   {dayBookings.map((b) => {
                     const start = new Date(b.start);
                     const end = new Date(b.end);
-                    const ended = end < new Date();
+                    // An instant meeting is over when its room is closed,
+                    // well before the end time it was made with.
+                    const ended =
+                      end < new Date() || (b.kind === 'instant' && b.roomStatus === 'closed');
                     const ongoing = start < new Date() && !ended;
                     return (
                       <div
