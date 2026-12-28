@@ -118,6 +118,13 @@ export interface MeetBookingDoc {
   status: BookingStatus;
   /** Google calendar id the event was written to. */
   calendarId?: string;
+  /**
+   * The google connection the event was created with, which is
+   * the one that can delete it: the host may have picked another
+   * account since. Absent on bookings written before this was
+   * stored.
+   */
+  calendarConnectionId?: string;
   /** Google event id, set only when the write succeeded. */
   calendarEventId?: string;
   calendarError?: string;
@@ -261,6 +268,7 @@ const meetBookingSchema = new Schema<MeetBookingDoc>(
       default: 'pending_calendar',
     },
     calendarId: String,
+    calendarConnectionId: String,
     calendarEventId: String,
     calendarError: String,
     calendarAttempts: { type: Number, default: 0 },

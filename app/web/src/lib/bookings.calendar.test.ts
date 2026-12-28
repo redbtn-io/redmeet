@@ -31,7 +31,7 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
   let insertFails = false;
   let insertCount = 0;
   const insertArgs: Array<Record<string, unknown>> = [];
-  const deletedEvents: Array<{ calendarId: string; eventId: string }> = [];
+  const deletedEvents: Array<{ connectionId: string; calendarId: string; eventId: string }> = [];
 
   function startStubGateway(): Promise<string> {
     server = createServer((req, res) => {
@@ -80,6 +80,7 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
           }
           if (tool === 'gcal_events_delete') {
             deletedEvents.push({
+              connectionId: String(req.headers['x-redbtn-connection-id'] ?? ''),
               calendarId: String(msg.params?.arguments?.calendarId ?? ''),
               eventId: String(msg.params?.arguments?.eventId ?? ''),
             });
@@ -328,11 +329,39 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
 
     const { calendarRemoved } = await bookings.cancelBooking(host, booking);
     expect(calendarRemoved).toBe(true);
-    expect(deletedEvents).toContainEqual({ calendarId: 'cal-1', eventId });
+    expect(deletedEvents).toContainEqual({ connectionId: 'conn-1', calendarId: 'cal-1', eventId });
     const reloaded = await MeetBooking.findById(booking._id);
     expect(reloaded?.status).toBe('cancelled');
 
     const rebooked = await bookings.createBooking(host, type, inputFor(label, 'New Guest'));
     expect(rebooked.status).toBe('confirmed');
+  }, 30000);
+
+  it('host cancel deletes the event through the account that created it', async () => {
+    insertFails = false;
+    const booking = await bookings.createBooking(host, type, inputFor(await firstFreeLabel(), 'Moved Guest'));
+    const older = await bookings.createBooking(host, type, inputFor(await firstFreeLabel(), 'Older Guest'));
+    // A booking from before the connection was stored.
+    await MeetBooking.collection.updateOne({ _id: older._id }, { $unset: { calendarConnectionId: '' } });
+
+    // The host has since moved their bookings to another account.
+    host.calendarSelection = [
+      { connectionId: 'conn-2', calendarId: 'cal-2', email: 'other@example.com', summary: 'Other' },
+    ];
+    host.calendarWriteTarget = { connectionId: 'conn-2', calendarId: 'cal-2' };
+
+    await bookings.cancelBooking(host, booking);
+    expect(deletedEvents[deletedEvents.length - 1]).toEqual({
+      connectionId: 'conn-1',
+      calendarId: 'cal-1',
+      eventId: booking.calendarEventId,
+    });
+    // Without a stored connection, the current one is still the best guess.
+    await bookings.cancelBooking(host, (await MeetBooking.findById(older._id))!);
+    expect(deletedEvents[deletedEvents.length - 1]).toEqual({
+      connectionId: 'conn-2',
+      calendarId: 'cal-1',
+      eventId: older.calendarEventId,
+    });
   }, 30000);
 });

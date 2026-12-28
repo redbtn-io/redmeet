@@ -213,6 +213,7 @@ export async function attemptCalendarWrite(
     booking.status = 'confirmed';
     booking.calendarEventId = eventId;
     booking.calendarId = calendarId;
+    booking.calendarConnectionId = resolved.writeTarget.connectionId;
     booking.calendarError = undefined;
     await booking.save();
     return 'confirmed';
@@ -402,7 +403,10 @@ export async function cancelBooking(
     if (resolved) {
       try {
         await deleteCalendarEvent(
-          { token: resolved.token, connectionId: resolved.writeTarget.connectionId },
+          {
+            token: resolved.token,
+            connectionId: booking.calendarConnectionId ?? resolved.writeTarget.connectionId,
+          },
           booking.calendarId,
           booking.calendarEventId,
         );
