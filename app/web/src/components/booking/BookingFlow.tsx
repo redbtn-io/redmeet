@@ -82,14 +82,19 @@ export default function BookingFlow({
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [resultBookingId, setResultBookingId] = useState<string | null>(null);
+  const [rereads, setRereads] = useState(0);
 
   const cells = useMemo(() => buildMonth(year, month), [year, month]);
 
   useEffect(() => {
     if (!date) return;
-    let live = true;
     setLoadingTimes(true);
     setTime(null);
+  }, [date, slug, meeting.link]);
+
+  useEffect(() => {
+    if (!date) return;
+    let live = true;
     fetch(`/api/public/${slug}/${meeting.link}/availability?date=${date}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('availability'))))
       .then((data) => {
@@ -108,7 +113,15 @@ export default function BookingFlow({
     return () => {
       live = false;
     };
-  }, [date, slug, meeting.link]);
+  }, [date, slug, meeting.link, rereads]);
+
+  // The chosen slot is gone, to this guest or to someone else.
+  // The day is read again without the loading state, which would
+  // take the form, and what the guest typed, away with it.
+  function rereadTimes() {
+    setTime(null);
+    setRereads((n) => n + 1);
+  }
 
   // A phone-sized frame has its own scroll area. Keep the next step in
   // view, even when a guest chose a slot at the end of a long list.
@@ -207,6 +220,7 @@ export default function BookingFlow({
               setSubmitting={setSubmitting}
               setResult={setResult}
               setResultBookingId={setResultBookingId}
+              rereadTimes={rereadTimes}
             />
           )}
         </div>
@@ -317,6 +331,7 @@ function TimePicker({
   setSubmitting,
   setResult,
   setResultBookingId,
+  rereadTimes,
 }: {
   slug: string;
   meeting: FlowMeeting;
@@ -332,6 +347,7 @@ function TimePicker({
   setSubmitting: (b: boolean) => void;
   setResult: (m: string) => void;
   setResultBookingId: (id: string | null) => void;
+  rereadTimes: () => void;
 }) {
   return (
     <div className="w-full space-y-4 overflow-y-auto p-1" id="time-picker">
@@ -388,6 +404,7 @@ function TimePicker({
               setSubmitting={setSubmitting}
               setResult={setResult}
               setResultBookingId={setResultBookingId}
+              rereadTimes={rereadTimes}
             />
           </div>
         </>
@@ -404,6 +421,7 @@ function GuestForm({
   setSubmitting,
   setResult,
   setResultBookingId,
+  rereadTimes,
 }: {
   slug: string;
   meeting: FlowMeeting;
@@ -412,6 +430,7 @@ function GuestForm({
   setSubmitting: (b: boolean) => void;
   setResult: (m: string) => void;
   setResultBookingId: (id: string | null) => void;
+  rereadTimes: () => void;
 }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -468,9 +487,6 @@ function GuestForm({
       if (res.ok && data.booking?.status === 'confirmed') {
         setResultBookingId(data.booking.id ?? null);
         setResult(`Scheduled for ${time} on ${pretty}`);
-        setName('');
-        setEmail('');
-        setPhoneNumber('');
       } else if (res.ok && data.booking) {
         setResultBookingId(data.booking.id ?? null);
         setResult(
@@ -482,6 +498,14 @@ function GuestForm({
       } else {
         setError(data.error ?? 'Something went wrong. Try again.');
       }
+      const booked = res.ok && data.booking;
+      if (booked) {
+        setName('');
+        setEmail('');
+        setPhoneNumber('');
+        setComments(false);
+      }
+      if (booked || res.status === 409) rereadTimes();
     } catch {
       setError('Could not reach the server. Try again.');
     } finally {
