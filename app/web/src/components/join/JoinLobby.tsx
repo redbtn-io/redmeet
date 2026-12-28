@@ -441,6 +441,24 @@ export function JoinLobby(props: JoinLobbyProps) {
     }
   }, [bookingId, guestToken, mode, guestKey]);
 
+  /**
+   * The host's way to ask the same on the way out: was the
+   * meeting ended somewhere else (their dashboard, another
+   * tab), or did the connection die? No answer within a few
+   * seconds means the connection.
+   */
+  const fetchHostPhase = useCallback(async (): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/v0/bookings/${bookingId}/waiting`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) return null;
+      return ((await res.json()) as { phase?: string }).phase ?? null;
+    } catch {
+      return null;
+    }
+  }, [bookingId]);
+
   // A waiting room guest who reloads after being admitted
   // should find the Join button waiting, not a fresh ask. An
   // instant meeting guest (Epic 8) checks on load in either
@@ -602,8 +620,9 @@ export function JoinLobby(props: JoinLobbyProps) {
       // meeting for everyone). A guest asks join-info which
       // of those it was before landing anywhere, so a removed
       // guest sees the removal message and not a fake
-      // connection failure. A disconnect we asked for (Leave)
-      // is none of these.
+      // connection failure. The host asks too, because the
+      // meeting can be ended from the dashboard. A disconnect
+      // we asked for (Leave) is none of these.
       room.on(RoomEvent.Disconnected, () => {
         if (roomRef.current !== room) return;
         roomRef.current = null;
@@ -630,12 +649,23 @@ export function JoinLobby(props: JoinLobbyProps) {
           })();
           return;
         }
-        joinedReportedRef.current = false;
-        reportClientEvent('failure', 'livekit_unreachable');
-        setFailedMessage(
-          'The connection to the meeting dropped and could not be restored.',
-        );
-        setScreen('failed');
+        void (async () => {
+          const phase = await fetchHostPhase();
+          // End pressed in this room disconnects it before that
+          // answer is back; onEnded has the words for it.
+          if (intentionalLeaveRef.current) return;
+          if (phase === 'closed' || phase === 'cancelled') {
+            setGoneMessage('This meeting was ended, and the room is closed for everyone.');
+            setScreen('gone');
+            return;
+          }
+          joinedReportedRef.current = false;
+          reportClientEvent('failure', 'livekit_unreachable');
+          setFailedMessage(
+            'The connection to the meeting dropped and could not be restored.',
+          );
+          setScreen('failed');
+        })();
       });
       phase = 'connect';
       await room.connect(minted.url, minted.token);
