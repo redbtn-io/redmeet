@@ -74,7 +74,8 @@ export default function BookingFlow({
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
   const [date, setDate] = useState<string | null>(null);
-  const [times, setTimes] = useState<string[]>([]);
+  // null when they could not be loaded, which is not the same as none.
+  const [times, setTimes] = useState<string[] | null>([]);
   const [time, setTime] = useState<string | null>(null);
   const [loadingTimes, setLoadingTimes] = useState(false);
   const [degraded, setDegraded] = useState(false);
@@ -105,8 +106,8 @@ export default function BookingFlow({
       })
       .catch(() => {
         if (live) {
-          setTimes([]);
-          setDegraded(true);
+          setTimes(null);
+          setDegraded(false);
         }
       })
       .finally(() => live && setLoadingTimes(false));
@@ -121,6 +122,12 @@ export default function BookingFlow({
   function rereadTimes() {
     setTime(null);
     setRereads((n) => n + 1);
+  }
+
+  // The guest asked for this one, so it does show that it loads.
+  function retryTimes() {
+    setLoadingTimes(true);
+    rereadTimes();
   }
 
   // A phone-sized frame has its own scroll area. Keep the next step in
@@ -221,6 +228,7 @@ export default function BookingFlow({
               setResult={setResult}
               setResultBookingId={setResultBookingId}
               rereadTimes={rereadTimes}
+              retryTimes={retryTimes}
             />
           )}
         </div>
@@ -334,13 +342,14 @@ function TimePicker({
   setResult,
   setResultBookingId,
   rereadTimes,
+  retryTimes,
 }: {
   slug: string;
   meeting: FlowMeeting;
   date: string;
   prettyDate: string;
   embedded?: boolean;
-  times: string[];
+  times: string[] | null;
   time: string | null;
   setTime: (t: string | null) => void;
   loadingTimes: boolean;
@@ -350,6 +359,7 @@ function TimePicker({
   setResult: (m: string) => void;
   setResultBookingId: (id: string | null) => void;
   rereadTimes: () => void;
+  retryTimes: () => void;
 }) {
   return (
     <div className="w-full space-y-4 overflow-y-auto p-1" id="time-picker">
@@ -377,6 +387,12 @@ function TimePicker({
               <button type="button" className="min-h-10 cursor-pointer px-2 text-sm underline underline-offset-4"
                 onClick={() => setTime(null)}>Change time</button>
             </div>
+          ) : times === null ? (
+            <p className="text-sm text-text-secondary">
+              Could not load the times.{' '}
+              <button type="button" className="cursor-pointer text-text-primary underline underline-offset-4"
+                onClick={retryTimes}>Try again</button>
+            </p>
           ) : times.length === 0 ? (
             <p className="text-sm text-text-secondary">No times available this day. Try another date.</p>
           ) : (
