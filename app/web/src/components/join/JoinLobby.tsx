@@ -92,6 +92,14 @@ export interface JoinLobbyProps {
   timeLabel: string;
   opensAt: string;
   closesAt: string;
+  /**
+   * The same two moments in words, in the host's zone like the
+   * two labels above. Formatted on the server and passed in,
+   * because the server and the browser each have a zone of
+   * their own and would never agree.
+   */
+  opensLabel: string;
+  closesLabel: string;
   /** Entry mode carried on the booking (Epic 4, feature 4.3). */
   entryMode: 'open' | 'waiting_room';
   /** Booked or instant (Epic 8). Defaults to booked. */
@@ -120,14 +128,8 @@ interface JoinInfo {
   removed?: boolean;
 }
 
-function timeLabel(iso: string): string {
-  return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(
-    new Date(iso),
-  );
-}
-
 export function JoinLobby(props: JoinLobbyProps) {
-  const { bookingId, mode, guestToken, opensAt, closesAt } = props;
+  const { bookingId, mode, guestToken, opensAt, closesAt, opensLabel, closesLabel } = props;
   const waitingRoom = mode === 'guest' && props.entryMode === 'waiting_room';
   const isInstant = props.kind === 'instant';
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -746,7 +748,7 @@ export function JoinLobby(props: JoinLobbyProps) {
         setScreen('lobby');
         setPreviewNonce((n) => n + 1);
       } else if (code === 'room_not_open') {
-        setJoinError(`The room has not opened yet. It opens at ${timeLabel(opensAt)}.`);
+        setJoinError(`The room has not opened yet. It opens at ${opensLabel}.`);
         setScreen('lobby');
         setPreviewNonce((n) => n + 1);
       } else if (code === 'livekit_not_configured') {
@@ -838,7 +840,7 @@ export function JoinLobby(props: JoinLobbyProps) {
         <h1 className="text-2xl font-semibold">You left the meeting</h1>
         <p className="mt-2 text-sm text-text-secondary">
           Your link still works. You can come back in any time until the room closes at{' '}
-          {timeLabel(closesAt)}.
+          {closesLabel}.
         </p>
         <button
           type="button"
@@ -934,7 +936,7 @@ export function JoinLobby(props: JoinLobbyProps) {
   const joinDisabledLabel = alreadyClosed
     ? 'This meeting has ended'
     : notYetOpen
-      ? `Room opens at ${timeLabel(opensAt)}`
+      ? `Room opens at ${opensLabel}`
       : null;
   const primaryButton =
     'w-full rounded-full bg-[var(--primary-color)] px-6 py-3 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50';
@@ -1230,8 +1232,8 @@ export function JoinLobby(props: JoinLobbyProps) {
                 {!notYetOpen && !alreadyClosed && (
                   <p className="mt-2 text-center text-xs text-text-secondary">
                     {waitingRoom
-                      ? `The host let you in. The room closes at ${timeLabel(closesAt)}.`
-                      : `The room is open. It closes at ${timeLabel(closesAt)}.`}
+                      ? `The host let you in. The room closes at ${closesLabel}.`
+                      : `The room is open. It closes at ${closesLabel}.`}
                   </p>
                 )}
               </>
