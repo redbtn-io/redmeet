@@ -343,7 +343,7 @@ export default function Dashboard() {
             </p>
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <code
-                className="min-w-0 max-w-full truncate rounded bg-black/10 px-2 py-1 text-xs dark:bg-white/10"
+                className="min-w-0 max-w-full truncate rounded bg-text-primary/10 px-2 py-1 text-xs"
                 data-testid="instant-invite-link"
               >
                 {instantCreated.guestJoinUrl}
