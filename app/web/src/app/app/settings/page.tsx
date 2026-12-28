@@ -85,6 +85,8 @@ const inputCls =
   'w-full rounded-lg border border-border bg-bg px-3 py-2 text-sm text-text-primary placeholder:text-text-secondary/60';
 const labelCls = 'mb-1 block text-xs font-medium uppercase tracking-wider text-text-secondary';
 
+const UNREACHABLE = 'Could not reach the server. Try again.';
+
 function pairKey(connectionId: string, calendarId: string): string {
   return `${connectionId}|${calendarId}`;
 }
@@ -148,31 +150,40 @@ export default function Settings() {
 
   async function saveProfile(patch: Record<string, unknown>, note: string) {
     setError(null);
-    const res = await fetch('/api/v0/profile', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(data.error ?? 'Could not save. Try again.');
-      return;
+    try {
+      const res = await fetch('/api/v0/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error ?? 'Could not save. Try again.');
+        return;
+      }
+      setHost(data.host);
+      showSaved(note);
+    } catch {
+      setError(UNREACHABLE);
     }
-    setHost(data.host);
-    showSaved(note);
   }
 
   async function addType(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const res = await fetch('/api/v0/meeting-types', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(draft),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(data.error ?? 'Could not add that meeting type.');
+    try {
+      const res = await fetch('/api/v0/meeting-types', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(draft),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error ?? 'Could not add that meeting type.');
+        return;
+      }
+    } catch {
+      setError(UNREACHABLE);
       return;
     }
     setDraft({
@@ -202,7 +213,7 @@ export default function Settings() {
         return false;
       }
     } catch {
-      setError('Could not reach the server. Try again.');
+      setError(UNREACHABLE);
       return false;
     }
     await load();
@@ -630,7 +641,9 @@ function CalendarCard({
         setWriteKey(wt ? pairKey(wt.connectionId, wt.calendarId) : '');
       })
       .catch(() => {
-        if (live) setGroupsError('Could not load your calendars. Try again.');
+        if (!live) return;
+        setGroups([]);
+        setGroupsError('Could not load your calendars. Try again.');
       });
     return () => {
       live = false;
@@ -659,6 +672,8 @@ function CalendarCard({
       setAccounts(data.accounts);
       const def = data.accounts.find((a: GoogleAccount) => a.isDefault) ?? data.accounts[0];
       setPicked(def.connectionId);
+    } catch {
+      setFlowError(UNREACHABLE);
     } finally {
       setBusy(false);
     }
@@ -682,6 +697,8 @@ function CalendarCard({
       setToken('');
       setAccounts(null);
       onSaved('Calendar connected.');
+    } catch {
+      setFlowError(UNREACHABLE);
     } finally {
       setBusy(false);
     }
@@ -693,10 +710,14 @@ function CalendarCard({
     try {
       const res = await fetch('/api/v0/calendar/connect', { method: 'DELETE' });
       const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        setHost(data.host);
-        onSaved('Calendar disconnected.');
+      if (!res.ok) {
+        setFlowError(data.error ?? 'Could not disconnect. Try again.');
+        return;
       }
+      setHost(data.host);
+      onSaved('Calendar disconnected.');
+    } catch {
+      setFlowError(UNREACHABLE);
     } finally {
       setBusy(false);
     }
@@ -740,22 +761,26 @@ function CalendarCard({
     }
     const wtEntry =
       entries.find((en) => pairKey(en.connectionId, en.calendarId) === writeKey) ?? entries[0]!;
-    const res = await fetch('/api/v0/profile', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        calendarSelection: {
-          calendars: entries,
-          writeTarget: { connectionId: wtEntry.connectionId, calendarId: wtEntry.calendarId },
-        },
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setHost(data.host);
-      onSaved('Calendar settings saved.');
-    } else {
-      setFlowError(data.error ?? 'Could not save calendar settings.');
+    try {
+      const res = await fetch('/api/v0/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          calendarSelection: {
+            calendars: entries,
+            writeTarget: { connectionId: wtEntry.connectionId, calendarId: wtEntry.calendarId },
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setHost(data.host);
+        onSaved('Calendar settings saved.');
+      } else {
+        setFlowError(data.error ?? 'Could not save calendar settings.');
+      }
+    } catch {
+      setFlowError(UNREACHABLE);
     }
   }
 
@@ -821,6 +846,8 @@ function CalendarCard({
       setCreating(false);
       setNewCalName('redMeet bookings');
       onSaved('Calendar created and picked as the write target. Press Save calendar to keep it.');
+    } catch {
+      setFlowError(UNREACHABLE);
     } finally {
       setCreateBusy(false);
     }
@@ -1167,6 +1194,8 @@ function HoursCard({
       }
       setHost(data.host);
       onSaved('Booking hours saved.');
+    } catch {
+      setError(UNREACHABLE);
     } finally {
       setBusy(false);
     }
