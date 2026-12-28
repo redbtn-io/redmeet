@@ -1,6 +1,7 @@
 import { getCookieValue } from '@redbtn/redauth';
 import { clearSessionCookies } from '@redbtn/redauth/next';
 
+import { refuseCrossOrigin } from '@/lib/api-gate';
 import { getConfig } from '@/lib/config';
 import { logger } from '@/lib/log';
 
@@ -25,6 +26,11 @@ import { logger } from '@/lib/log';
  * The cookies are only the browser's half. The session lives on accounts, and a
  * copy of the cookie would keep working there, so accounts is asked to end it,
  * the same way its own sign-out does.
+ *
+ * Only our own pages may ask. The browser sends the cookie along from any other
+ * redbtn.io subdomain too, and accounts, whose own sign-out refuses those, would
+ * only see this server asking. Never give our pages a `no-referrer` policy: it
+ * turns the form's Origin into "null", and our own button would be refused.
  */
 export const dynamic = 'force-dynamic';
 
@@ -52,6 +58,8 @@ async function endSession(accountsUrl: string, token: string | null): Promise<vo
 
 /** 303, so the redirect that follows is unambiguously a GET. */
 export async function POST(request: Request): Promise<Response> {
+  const refused = refuseCrossOrigin(request);
+  if (refused) return refused;
   const config = getConfig();
   // redauth's own reader, so a stale second cookie cannot make this end a
   // different session from the one the app treats as signed in.

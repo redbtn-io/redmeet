@@ -39,27 +39,33 @@ export async function gate(
     };
   }
   if (opts.mutate) {
-    // CSRF: mutations ride the shared red_session cookie, so a cross-site
-    // page must not be able to POST them. Same-origin fetches from the app
-    // always carry a matching Origin (or Sec-Fetch-Site: same-origin).
-    const origin = request.headers.get('origin');
-    const secFetchSite = request.headers.get('sec-fetch-site');
-    const allowed = new Set([deploymentBrand(REGISTRY).origin, new URL(request.url).origin]);
-    if (origin) {
-      if (!allowed.has(origin)) {
-        return {
-          ok: false,
-          response: NextResponse.json({ error: 'Cross-origin request refused' }, { status: 403 }),
-        };
-      }
-    } else if (secFetchSite && !['same-origin', 'none'].includes(secFetchSite)) {
-      return {
-        ok: false,
-        response: NextResponse.json({ error: 'Cross-site request refused' }, { status: 403 }),
-      };
-    }
+    const refused = refuseCrossOrigin(request);
+    if (refused) return { ok: false, response: refused };
   }
   return { ok: true, user: session.user };
+}
+
+/**
+ * CSRF: mutations ride the shared red_session cookie, so a cross-site
+ * page must not be able to POST them. Same-origin requests from the app
+ * always carry a matching Origin (or Sec-Fetch-Site: same-origin).
+ * Returns the refusal to answer with, or null when the request is ours.
+ *
+ * The public address is the brand's origin: behind the proxy
+ * `request.url` holds the address the container listens on.
+ */
+export function refuseCrossOrigin(request: Request): NextResponse | null {
+  const origin = request.headers.get('origin');
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  const allowed = new Set([deploymentBrand(REGISTRY).origin, new URL(request.url).origin]);
+  if (origin) {
+    if (!allowed.has(origin)) {
+      return NextResponse.json({ error: 'Cross-origin request refused' }, { status: 403 });
+    }
+  } else if (secFetchSite && !['same-origin', 'none'].includes(secFetchSite)) {
+    return NextResponse.json({ error: 'Cross-site request refused' }, { status: 403 });
+  }
+  return null;
 }
 
 export function badRequest(message: string): NextResponse {
