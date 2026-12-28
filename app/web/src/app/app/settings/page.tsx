@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { formatTimeOfDay, validateAvailabilityWindows, type AvailabilityWindows } from '@redmeet/core';
 
@@ -106,6 +106,7 @@ export default function Settings() {
   const [host, setHost] = useState<Host | null>(null);
   const [types, setTypes] = useState<MeetingType[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
+  const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState({
     slug: '',
@@ -138,6 +139,13 @@ export default function Settings() {
     void load();
   }, []);
 
+  /** Say that something was saved, for a moment, whichever card it came from. */
+  function showSaved(note: string) {
+    clearTimeout(savedTimer.current);
+    setSaved(note);
+    savedTimer.current = setTimeout(() => setSaved(null), 2500);
+  }
+
   async function saveProfile(patch: Record<string, unknown>, note: string) {
     setError(null);
     const res = await fetch('/api/v0/profile', {
@@ -151,8 +159,7 @@ export default function Settings() {
       return;
     }
     setHost(data.host);
-    setSaved(note);
-    setTimeout(() => setSaved(null), 2500);
+    showSaved(note);
   }
 
   async function addType(e: React.FormEvent) {
@@ -239,12 +246,17 @@ export default function Settings() {
   return (
     <>
       <PageHeader title="Settings" sub="Your public page, your calendar, your meeting types." />
-      {error && (
-        <p className="mb-4 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">{error}</p>
-      )}
-      {saved && (
-        <p className="mb-4 rounded-lg border border-border bg-bg-secondary px-3 py-2 text-sm">{saved}</p>
-      )}
+      {/* Kept in view: on a phone the button that was pressed can be
+          several screens below this. Solid, since the page scrolls
+          behind it. */}
+      <div className="sticky top-[69px] z-30 md:top-4">
+        {error && (
+          <p className="mb-4 rounded-lg border border-accent/40 bg-[color-mix(in_srgb,var(--accent)_10%,var(--bg-primary))] px-3 py-2 text-sm">{error}</p>
+        )}
+        {saved && (
+          <p className="mb-4 rounded-lg border border-border bg-bg-secondary px-3 py-2 text-sm">{saved}</p>
+        )}
+      </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
@@ -314,9 +326,9 @@ export default function Settings() {
           </form>
         </Card>
 
-        <CalendarCard host={host} setHost={setHost} onSaved={setSaved} />
+        <CalendarCard host={host} setHost={setHost} onSaved={showSaved} />
 
-        <HoursCard host={host} setHost={setHost} onSaved={setSaved} />
+        <HoursCard host={host} setHost={setHost} onSaved={showSaved} />
         <BrandingCard name={host.displayName} color={host.color} bookingUrl={host.bookingUrl} />
       </div>
 
