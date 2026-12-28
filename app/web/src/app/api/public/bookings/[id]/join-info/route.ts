@@ -48,19 +48,23 @@ export async function GET(
   await getDb();
   const booking = await MeetBooking.findById(id);
   if (!booking) return notFound('No such booking');
-  if (!presented || !booking.guestJoinToken || !secretEquals(booking.guestJoinToken, presented)) {
-    logJoinFailure('bad_token', { bookingId: id, role: 'guest', detail: 'join_info' });
-    return NextResponse.json(
-      { error: 'That join link is not valid', code: 'bad_token' },
-      { status: 403 },
-    );
-  }
   const host = await MeetHost.findById(booking.hostId);
   const type = booking.meetTypeId ? await MeetType.findById(booking.meetTypeId) : null;
   // A booked meeting without its type is a broken record. An
   // instant meeting (Epic 8) has no type by design; its name
   // is the title on the record.
   if (!host || (!type && booking.kind !== 'instant')) return notFound('No such booking');
+  const kind = booking.kind ?? 'booked';
+  const brand = await guestBrand(host);
+  if (!presented || !booking.guestJoinToken || !secretEquals(booking.guestJoinToken, presented)) {
+    logJoinFailure('bad_token', { bookingId: id, role: 'guest', detail: 'join_info' });
+    // The same two things the join page shows with its refusal:
+    // the host's look, and which kind of link to use instead.
+    return NextResponse.json(
+      { error: 'That join link is not valid', code: 'bad_token', kind, brand },
+      { status: 403 },
+    );
+  }
 
   // Epic 8: on an instant meeting the caller is one guest among
   // many, identified by their guest key. Their admission state
@@ -68,7 +72,7 @@ export async function GET(
   // guest's state never leaks into another's answer. Without a
   // valid key the answer is the anonymous default (nothing
   // admitted, nothing removed), and the mint still refuses.
-  const isInstant = booking.kind === 'instant';
+  const isInstant = kind === 'instant';
   const guestKey = search.get('g');
   const identity =
     isInstant && isValidGuestKey(guestKey)
@@ -80,14 +84,14 @@ export async function GET(
 
   const now = new Date();
   return NextResponse.json({
-    kind: booking.kind ?? 'booked',
+    kind,
     meetingName: type?.name ?? (booking.title || 'Instant meeting'),
     hostName: host.displayName,
     // How the page dresses the lobby: the zone its times are
     // told in, the host's colour, and their guest branding.
     timeZone: host.timeZone,
     color: host.color,
-    brand: await guestBrand(host),
+    brand,
     guestName: booking.guestName,
     start: booking.start.toISOString(),
     end: booking.end.toISOString(),
