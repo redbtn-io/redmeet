@@ -474,7 +474,9 @@ function GuestForm({
       } else if (res.ok && data.booking) {
         setResultBookingId(data.booking.id ?? null);
         setResult(
-          `Your request is in for ${time} on ${pretty}. The calendar invite hit a snag on our side, so watch your email for confirmation.`,
+          data.booking.status === 'pending_calendar'
+            ? `Your booking is in for ${time} on ${pretty}. The host has not connected a calendar, so no email invite is coming. Open your booking for the meeting link.`
+            : `Your request is in for ${time} on ${pretty}. The calendar invite hit a snag on our side, so watch your email for confirmation.`,
         );
       } else if (res.status === 409) {
         setResultBookingId(null);
