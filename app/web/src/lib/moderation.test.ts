@@ -36,6 +36,7 @@ describe.skipIf(!TEST_URI)('moderation routes (Epic 4)', () => {
   let hosts: typeof import('@/lib/hosts');
   let moderatePOST: typeof import('@/app/api/v0/bookings/[id]/moderate/route').POST;
   let waitingGET: typeof import('@/app/api/v0/bookings/[id]/waiting/route').GET;
+  let extendPOST: typeof import('@/app/api/v0/bookings/[id]/extend-room/route').POST;
   let waitingRoomPOST: typeof import('@/app/api/public/bookings/[id]/waiting-room/route').POST;
   let joinInfoGET: typeof import('@/app/api/public/bookings/[id]/join-info/route').GET;
   let roomTokenGET: typeof import('@/app/api/public/bookings/[id]/room-token/route').GET;
@@ -155,6 +156,7 @@ describe.skipIf(!TEST_URI)('moderation routes (Epic 4)', () => {
     hosts = await import('@/lib/hosts');
     ({ POST: moderatePOST } = await import('@/app/api/v0/bookings/[id]/moderate/route'));
     ({ GET: waitingGET } = await import('@/app/api/v0/bookings/[id]/waiting/route'));
+    ({ POST: extendPOST } = await import('@/app/api/v0/bookings/[id]/extend-room/route'));
     ({ POST: waitingRoomPOST } = await import(
       '@/app/api/public/bookings/[id]/waiting-room/route'
     ));
@@ -338,6 +340,39 @@ describe.skipIf(!TEST_URI)('moderation routes (Epic 4)', () => {
       `t=${booking.guestJoinToken}`,
     );
     expect(((await info.json()) as { phase?: string }).phase).toBe('closed');
+  });
+
+  it('the host poll says when the room closes and whether it can be extended', async () => {
+    const booking = await makeBooking(openType, 'Late Guest');
+    const id = String(booking._id);
+    const poll = async () => (await (await waiting(hostJwt, id)).json()) as Record<string, unknown>;
+    const extend = () =>
+      extendPOST(
+        new Request(`http://test.local/api/v0/bookings/${id}/extend-room`, {
+          method: 'POST',
+          headers: { origin: 'http://test.local', cookie: `red_session=${hostJwt}` },
+        }),
+        { params: Promise.resolve({ id }) },
+      );
+
+    const closes = booking.end.getTime() + 15 * 60 * 1000;
+    expect(await poll()).toMatchObject({
+      closesAt: new Date(closes).toISOString(),
+      extensionMinutes: 30,
+      extensionsLeft: 1,
+    });
+
+    const later = new Date(closes + 30 * 60 * 1000).toISOString();
+    const res = await extend();
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { closesAt: string }).closesAt).toBe(later);
+    expect(await poll()).toMatchObject({ closesAt: later, extensionsLeft: 0 });
+    // The button is gone by now; a press that was on its way is refused in words.
+    const again = await extend();
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as { error: string }).error).toBe(
+      'This room has already been extended once',
+    );
   });
 
   it('waiting room: no token before admission, deny ends the try, admit lets them in', async () => {
