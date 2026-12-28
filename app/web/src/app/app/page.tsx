@@ -69,6 +69,7 @@ export default function Dashboard() {
   const [types, setTypes] = useState<MeetingType[]>([]);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [copied, setCopied] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -507,11 +508,22 @@ export default function Dashboard() {
                                 onClick={() => {
                                   navigator.clipboard
                                     .writeText(b.guestJoinUrl!)
+                                    .then(() => {
+                                      setCopiedId(b.id);
+                                      setTimeout(
+                                        () => setCopiedId((id) => (id === b.id ? null : id)),
+                                        2000,
+                                      );
+                                    })
                                     .catch(() => undefined);
                                 }}
                                 className="cursor-pointer rounded bg-black/30 px-2 py-1 text-xs text-white transition hover:bg-black/40"
                               >
-                                {b.kind === 'instant' ? 'Copy invite link' : 'Copy guest link'}
+                                {copiedId === b.id
+                                  ? 'Copied'
+                                  : b.kind === 'instant'
+                                    ? 'Copy invite link'
+                                    : 'Copy guest link'}
                               </button>
                             )}
                             {b.kind === 'instant' ? (
