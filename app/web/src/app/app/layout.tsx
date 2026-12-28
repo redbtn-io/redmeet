@@ -123,13 +123,16 @@ export default function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main id="main-content" className="relative z-10 min-h-screen min-h-dvh pb-28 md:pb-0 md:pl-60">
+      <main id="main-content" className="peer relative z-10 min-h-screen min-h-dvh pb-28 md:pb-0 md:pl-60">
         <div className="animate-fade-up mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
           {children}
         </div>
       </main>
 
-      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bg-secondary/90 backdrop-blur md:hidden">
+      {/* Gone while something is typed on a touch screen: an iPhone keeps a
+          fixed bar where the screen ended before the keyboard came up, which
+          is across the middle of the form. A time field opens no keyboard. */}
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-bg-secondary/90 backdrop-blur pointer-coarse:peer-has-[:read-write:focus:not([type=time])]:hidden md:hidden">
         <div className="grid grid-cols-2 px-1 pb-[env(safe-area-inset-bottom)]">
           {NAV.map((item) => {
             const active = isActive(item, pathname);
