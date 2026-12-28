@@ -1221,6 +1221,8 @@ function HoursCard({
           <div key={row.day}>
             <p className="text-sm font-medium">{row.title}</p>
             <p className="mb-2 text-xs text-text-secondary">{row.sub}</p>
+            {/* appearance-none: on an iPhone a native time field comes out
+                wider than its column, and the two overlap. */}
             <div className="flex items-end gap-3">
               <div className="flex-1">
                 <label className={labelCls} htmlFor={`${row.day}Start`}>From</label>
@@ -1228,7 +1230,7 @@ function HoursCard({
                   id={`${row.day}Start`}
                   type="time"
                   step={1800}
-                  className={inputCls}
+                  className={`${inputCls} appearance-none`}
                   value={draft[row.day].start}
                   onChange={(e) => setDay(row.day, 'start', e.target.value)}
                   required
@@ -1240,7 +1242,7 @@ function HoursCard({
                   id={`${row.day}End`}
                   type="time"
                   step={1800}
-                  className={inputCls}
+                  className={`${inputCls} appearance-none`}
                   value={draft[row.day].end}
                   onChange={(e) => setDay(row.day, 'end', e.target.value)}
                   required
