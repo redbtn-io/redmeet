@@ -287,7 +287,7 @@ export default function Settings() {
               key={t.id}
               className="flex flex-wrap items-center gap-3 rounded-xl border border-border px-4 py-3"
             >
-              <div className="min-w-0 flex-1">
+              <div className="w-full min-w-0 sm:w-auto sm:flex-1">
                 <p className="truncate text-sm font-medium">
                   {t.name}
                   <span className="ml-2 font-mono text-xs text-text-secondary">
