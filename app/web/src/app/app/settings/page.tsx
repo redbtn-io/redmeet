@@ -50,6 +50,14 @@ interface MeetingType {
   active: boolean;
 }
 
+/** The settings edited in place, as numbers. */
+type NumberSetting =
+  | 'participantLimit'
+  | 'openLeadMinutes'
+  | 'closeLagMinutes'
+  | 'extensionMinutes'
+  | 'extensionsAllowed';
+
 interface GoogleAccount {
   connectionId: string;
   email: string;
@@ -172,18 +180,41 @@ export default function Settings() {
     await load();
   }
 
-  async function patchType(id: string, patch: Record<string, unknown>) {
-    await fetch(`/api/v0/meeting-types/${id}`, {
+  /** Change or delete a meeting type. False means it did not happen, and the banner says why. */
+  async function requestType(id: string, init: RequestInit, fallback: string): Promise<boolean> {
+    setError(null);
+    try {
+      const res = await fetch(`/api/v0/meeting-types/${id}`, init);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error ?? fallback);
+        return false;
+      }
+    } catch {
+      setError('Could not reach the server. Try again.');
+      return false;
+    }
+    await load();
+    return true;
+  }
+
+  function patchType(id: string, patch: Record<string, unknown>) {
+    return requestType(id, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
-    });
-    await load();
+    }, 'Could not save. Try again.');
+  }
+
+  /** Save a number when its field is left. A refused one goes back to what is saved. */
+  async function saveNumber(input: HTMLInputElement, t: MeetingType, field: NumberSetting) {
+    const v = Number(input.value);
+    if (v === t[field]) return;
+    if (!(await patchType(t.id, { [field]: v }))) input.value = String(t[field]);
   }
 
   async function deleteType(id: string) {
-    await fetch(`/api/v0/meeting-types/${id}`, { method: 'DELETE' });
-    await load();
+    await requestType(id, { method: 'DELETE' }, 'Could not delete that meeting type.');
   }
 
   if (!host) {
@@ -350,10 +381,7 @@ export default function Settings() {
                     aria-label={`Participant limit for ${t.name}`}
                     key={`${t.id}-pl-${t.participantLimit}`}
                     defaultValue={t.participantLimit}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      if (v !== t.participantLimit) void patchType(t.id, { participantLimit: v });
-                    }}
+                    onBlur={(e) => void saveNumber(e.target, t, 'participantLimit')}
                     className="w-16 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text-primary"
                   />
                 </label>
@@ -366,10 +394,7 @@ export default function Settings() {
                     aria-label={`Opens minutes before for ${t.name}`}
                     key={`${t.id}-ol-${t.openLeadMinutes}`}
                     defaultValue={t.openLeadMinutes}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      if (v !== t.openLeadMinutes) void patchType(t.id, { openLeadMinutes: v });
-                    }}
+                    onBlur={(e) => void saveNumber(e.target, t, 'openLeadMinutes')}
                     className="w-16 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text-primary"
                   />
                 </label>
@@ -382,10 +407,7 @@ export default function Settings() {
                     aria-label={`Closes minutes after for ${t.name}`}
                     key={`${t.id}-cl-${t.closeLagMinutes}`}
                     defaultValue={t.closeLagMinutes}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      if (v !== t.closeLagMinutes) void patchType(t.id, { closeLagMinutes: v });
-                    }}
+                    onBlur={(e) => void saveNumber(e.target, t, 'closeLagMinutes')}
                     className="w-16 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text-primary"
                   />
                 </label>
@@ -398,10 +420,7 @@ export default function Settings() {
                     aria-label={`Extension minutes for ${t.name}`}
                     key={`${t.id}-em-${t.extensionMinutes}`}
                     defaultValue={t.extensionMinutes}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      if (v !== t.extensionMinutes) void patchType(t.id, { extensionMinutes: v });
-                    }}
+                    onBlur={(e) => void saveNumber(e.target, t, 'extensionMinutes')}
                     className="w-16 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text-primary"
                   />
                 </label>
@@ -414,10 +433,7 @@ export default function Settings() {
                     aria-label={`Extensions allowed for ${t.name}`}
                     key={`${t.id}-ea-${t.extensionsAllowed}`}
                     defaultValue={t.extensionsAllowed}
-                    onBlur={(e) => {
-                      const v = Number(e.target.value);
-                      if (v !== t.extensionsAllowed) void patchType(t.id, { extensionsAllowed: v });
-                    }}
+                    onBlur={(e) => void saveNumber(e.target, t, 'extensionsAllowed')}
                     className="w-16 rounded-lg border border-border bg-bg px-2 py-1.5 text-xs text-text-primary"
                   />
                 </label>
