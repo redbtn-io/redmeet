@@ -57,6 +57,19 @@ function buildMonth(year: number, month: number): DayCell[] {
   return cells;
 }
 
+/**
+ * What a guest types. The flow holds it, because the form is taken away
+ * while a day's times load, and in an embed when the date is changed.
+ */
+function useGuestDetails() {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [comments, setComments] = useState<string | false>(false);
+  return { name, setName, email, setEmail, phoneNumber, setPhoneNumber, comments, setComments };
+}
+type GuestDetails = ReturnType<typeof useGuestDetails>;
+
 export default function BookingFlow({
   slug,
   meeting,
@@ -83,6 +96,7 @@ export default function BookingFlow({
   const [result, setResult] = useState<string | null>(null);
   const [resultBookingId, setResultBookingId] = useState<string | null>(null);
   const [rereads, setRereads] = useState(0);
+  const guest = useGuestDetails();
 
   const cells = useMemo(() => buildMonth(year, month), [year, month]);
 
@@ -117,7 +131,7 @@ export default function BookingFlow({
 
   // The chosen slot is gone, to this guest or to someone else.
   // The day is read again without the loading state, which would
-  // take the form, and what the guest typed, away with it.
+  // take the form away with it.
   function rereadTimes() {
     setTime(null);
     setRereads((n) => n + 1);
@@ -217,6 +231,7 @@ export default function BookingFlow({
               loadingTimes={loadingTimes}
               degraded={degraded}
               calendarConnected={calendarConnected}
+              guest={guest}
               setSubmitting={setSubmitting}
               setResult={setResult}
               setResultBookingId={setResultBookingId}
@@ -330,6 +345,7 @@ function TimePicker({
   loadingTimes,
   degraded,
   calendarConnected,
+  guest,
   setSubmitting,
   setResult,
   setResultBookingId,
@@ -346,6 +362,7 @@ function TimePicker({
   loadingTimes: boolean;
   degraded: boolean;
   calendarConnected: boolean;
+  guest: GuestDetails;
   setSubmitting: (b: boolean) => void;
   setResult: (m: string) => void;
   setResultBookingId: (id: string | null) => void;
@@ -403,6 +420,7 @@ function TimePicker({
               meeting={meeting}
               date={date}
               time={time}
+              guest={guest}
               setSubmitting={setSubmitting}
               setResult={setResult}
               setResultBookingId={setResultBookingId}
@@ -420,6 +438,7 @@ function GuestForm({
   meeting,
   date,
   time,
+  guest,
   setSubmitting,
   setResult,
   setResultBookingId,
@@ -429,15 +448,13 @@ function GuestForm({
   meeting: FlowMeeting;
   date: string;
   time: string | null;
+  guest: GuestDetails;
   setSubmitting: (b: boolean) => void;
   setResult: (m: string) => void;
   setResultBookingId: (id: string | null) => void;
   rereadTimes: () => void;
 }) {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [comments, setComments] = useState<string | false>(false);
+  const { name, setName, email, setEmail, phoneNumber, setPhoneNumber, comments, setComments } = guest;
   const [error, setError] = useState<string | null>(null);
 
   function changeNumber(value: string) {
