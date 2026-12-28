@@ -8,6 +8,7 @@ import { resolveHostCalendarToken } from '@/lib/calendar-auth';
 import { getDb } from '@/lib/db';
 import { ensureHost, hostPrivateJson } from '@/lib/hosts';
 import { logger } from '@/lib/log';
+import { plainWords } from '@/lib/plain-words';
 import { MeetHost, type MeetHostDoc } from '@/models/meet-host';
 
 export const dynamic = 'force-dynamic';
@@ -121,7 +122,10 @@ export async function PATCH(request: Request): Promise<NextResponse> {
   } catch {
     return badRequest('Request body must be JSON');
   }
-  const parsed = profilePatchSchema.safeParse(body);
+  const parsed = profilePatchSchema.safeParse(
+    body,
+    plainWords({ slug: 'Your link slug', displayName: 'Display name', bio: 'Bio' }),
+  );
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? 'Invalid profile update');
   }

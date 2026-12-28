@@ -5,6 +5,7 @@ import { meetingTypeInputSchema } from '@redmeet/core';
 import { badRequest, gate } from '@/lib/api-gate';
 import { getDb } from '@/lib/db';
 import { ensureHost, listMeetingTypes, meetingTypeJson } from '@/lib/hosts';
+import { MEETING_TYPE_LABELS, plainWords } from '@/lib/plain-words';
 import { MeetType } from '@/models/meet-type';
 
 export const dynamic = 'force-dynamic';
@@ -30,7 +31,7 @@ export async function POST(request: Request): Promise<NextResponse> {
   } catch {
     return badRequest('Request body must be JSON');
   }
-  const parsed = meetingTypeInputSchema.safeParse(body);
+  const parsed = meetingTypeInputSchema.safeParse(body, plainWords(MEETING_TYPE_LABELS));
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? 'Invalid meeting type');
   }

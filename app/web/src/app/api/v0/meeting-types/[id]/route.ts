@@ -5,6 +5,7 @@ import { meetingTypePatchSchema } from '@redmeet/core';
 import { badRequest, gate, notFound } from '@/lib/api-gate';
 import { getDb } from '@/lib/db';
 import { ensureHost, meetingTypeJson } from '@/lib/hosts';
+import { MEETING_TYPE_LABELS, plainWords } from '@/lib/plain-words';
 import { MeetBooking } from '@/models/meet-booking';
 import { MeetType } from '@/models/meet-type';
 
@@ -26,7 +27,7 @@ export async function PATCH(
   } catch {
     return badRequest('Request body must be JSON');
   }
-  const parsed = meetingTypePatchSchema.safeParse(body);
+  const parsed = meetingTypePatchSchema.safeParse(body, plainWords(MEETING_TYPE_LABELS));
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? 'Invalid meeting type update');
   }
