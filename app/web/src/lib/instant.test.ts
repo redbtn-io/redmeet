@@ -571,6 +571,27 @@ describe.skipIf(!TEST_URI)('instant meetings (Epic 8)', () => {
     expect(new Date(data.booking.roomExpiresAt).getTime() - before).toBe(30 * 60 * 1000);
   });
 
+  it('a closed room cannot be extended, whether its time ran out or the host ended it', async () => {
+    const over = await instant.createInstantMeeting(host, {
+      settings: { instantLifetimeMinutes: 1 },
+      now: new Date(Date.now() - 2 * 60 * 1000),
+    });
+    const ended = await instant.createInstantMeeting(host, {});
+    const end = await hostCall(moderatePOST, String(ended._id), { action: 'end' });
+    expect(end.status).toBe(200);
+
+    for (const meeting of [over, ended]) {
+      const res = await hostCall(extendPOST, String(meeting._id), {});
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: 'This room has already closed',
+        code: 'room_closed',
+      });
+      const doc = await MeetBooking.findById(meeting._id);
+      expect(doc?.roomExpiresAt).toEqual(meeting.roomExpiresAt);
+    }
+  });
+
   it('the recording routes work on an instant meeting', async () => {
     const meeting = await instant.createInstantMeeting(host, {});
     const id = String(meeting._id);
