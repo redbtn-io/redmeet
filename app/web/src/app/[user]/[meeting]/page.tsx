@@ -21,10 +21,8 @@ export default async function SchedulerPage({ params }: Props) {
   const { user, meeting } = await params;
   const host = await getHostBySlug(user);
   if (!host) notFound();
-  const type = await MeetType.findOne({ hostId: host._id, slug: meeting, deletedAt: null });
-  if (!type) notFound();
-  // Switched off, not gone: the host's page shows what is open.
-  if (!type.active) redirect(`/${host.slug}`);
+  const type = await MeetType.findOne({ hostId: host._id, slug: meeting, active: true });
+  if (!type) redirect(`/${host.slug}`);
   return (
     <BookingShell color={host.color} brand={await guestBrand(host)} zone={host.timeZone}>
       <BookingFlow slug={host.slug} hostName={host.displayName} meeting={flowMeeting(type)} />
