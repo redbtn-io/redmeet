@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { notFound } from '@/lib/api-gate';
+import { guestBrand } from '@/lib/branding';
 import { getDb } from '@/lib/db';
 import { logJoinFailure } from '@/lib/join-events';
 import { recordingStateFor } from '@/lib/recording';
@@ -82,6 +83,11 @@ export async function GET(
     kind: booking.kind ?? 'booked',
     meetingName: type?.name ?? (booking.title || 'Instant meeting'),
     hostName: host.displayName,
+    // How the page dresses the lobby: the zone its times are
+    // told in, the host's colour, and their guest branding.
+    timeZone: host.timeZone,
+    color: host.color,
+    brand: await guestBrand(host),
     guestName: booking.guestName,
     start: booking.start.toISOString(),
     end: booking.end.toISOString(),

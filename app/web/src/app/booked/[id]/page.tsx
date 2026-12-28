@@ -7,12 +7,8 @@ import { guestBrand } from '@/lib/branding';
 import { appointmentMetadata } from '@/lib/guest-metadata';
 
 import { CopyButton } from '@/components/CopyButton';
-import { getDb } from '@/lib/db';
-import { logger } from '@/lib/log';
-import { ensureBookingRoom, guestJoinUrlFor, roomOpensAt } from '@/lib/rooms';
-import { MeetBooking } from '@/models/meet-booking';
-import { MeetHost } from '@/models/meet-host';
-import { MeetType } from '@/models/meet-type';
+import { loadConfirmation } from '@/lib/confirmation';
+import { roomOpensAt } from '@/lib/rooms';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,37 +27,15 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return appointmentMetadata((await params).id, 'Your booking');
 }
 
-const OBJECT_ID_RE = /^[a-fA-F0-9]{24}$/;
-
 export default async function BookedPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  if (!OBJECT_ID_RE.test(id)) notFound();
-  await getDb();
-  const booking = await MeetBooking.findById(id);
-  if (!booking) notFound();
-  const host = await MeetHost.findById(booking.hostId);
-  const type = await MeetType.findById(booking.meetTypeId);
-  if (!host || !type) notFound();
-
-  // The join link (Epic 2, story 2.3.4). Bookings made before
-  // rooms existed are stamped lazily here, so this page is where
-  // their link first appears; a stamp failure leaves the honest
-  // fallback line below instead of an error.
-  if (booking.status !== 'cancelled' && !booking.roomId) {
-    try {
-      await ensureBookingRoom(booking, type);
-    } catch (error) {
-      logger.error('lazy room stamp failed on confirmation page', {
-        bookingId: String(booking._id),
-        error: String(error),
-      });
-    }
-  }
-  const joinUrl = booking.status === 'cancelled' ? null : guestJoinUrlFor(booking);
+  const found = await loadConfirmation(id);
+  if (!found) notFound();
+  const { booking, host, type, joinUrl } = found;
 
   const tz = host.timeZone;
   const opensLabel = new Intl.DateTimeFormat('en-US', {
