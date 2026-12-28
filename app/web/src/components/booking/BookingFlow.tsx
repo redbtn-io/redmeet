@@ -229,7 +229,9 @@ export default function BookingFlow({
       {submitting && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
           <div className="text-center">
-            <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-white/10 border-t-white/60" />
+            {/* Both spinners need the "!": redstyle's base.css sets every border colour outside any
+                layer, which beats a plain class and leaves a ring in one colour. */}
+            <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-white/10! border-t-white/60!" />
             <div className="mt-4 text-lg text-white">Scheduling...</div>
           </div>
         </div>
@@ -354,7 +356,7 @@ function TimePicker({
       {loadingTimes ? (
         <>
           <p className="text-center text-text-secondary">Loading available times...</p>
-          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-border border-t-text-primary" />
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-4 border-border border-t-text-primary!" />
         </>
       ) : (
         <>
