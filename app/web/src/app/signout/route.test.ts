@@ -6,9 +6,11 @@
  */
 import { createServer, type Server, type ServerResponse } from 'node:http';
 
+import { NextRequest } from 'next/server';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetConfig } from '@/lib/config';
+import { proxy } from '@/proxy';
 
 import { GET, POST } from './route';
 
@@ -128,6 +130,17 @@ describe('signing out', () => {
       expect(res.headers.getSetCookie()).toEqual([]);
     }
     expect(calls).toEqual([]);
+  });
+
+  it('may go on to accounts under the policy of our pages, and nowhere else', async () => {
+    // Public pages too: from there a signed-in host reaches the dashboard without a new load.
+    for (const path of ['/', '/studio', '/join/abc']) {
+      const page = await proxy(new NextRequest(`https://meet.example.org${path}`));
+      const rules = page.headers.get('content-security-policy')!.split('; ');
+      expect(rules.filter((rule) => rule.startsWith('form-action'))).toEqual([
+        "form-action 'self' https://accounts.redbtn.io",
+      ]);
+    }
   });
 
   it('a GET, which is what a link prefetch sends, does nothing', async () => {
