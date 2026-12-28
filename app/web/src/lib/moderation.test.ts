@@ -338,6 +338,9 @@ describe.skipIf(!TEST_URI)('moderation routes (Epic 4)', () => {
       `t=${booking.guestJoinToken}`,
     );
     expect(((await info.json()) as { phase?: string }).phase).toBe('closed');
+    // The host's room asks its own route why it was disconnected.
+    const own = await waiting(hostJwt, String(booking._id));
+    expect(((await own.json()) as { phase?: string }).phase).toBe('closed');
   });
 
   it('waiting room: no token before admission, deny ends the try, admit lets them in', async () => {
