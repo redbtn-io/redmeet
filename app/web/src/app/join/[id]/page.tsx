@@ -1,13 +1,12 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import type { CSSProperties } from 'react';
 
-import { lightenColor } from '@redmeet/core';
+import { BookingShell } from '@/components/booking/BookingShell';
+import { guestBrand } from '@/lib/branding';
+import { appointmentMetadata } from '@/lib/guest-metadata';
 
 import { JoinLobby } from '@/components/join/JoinLobby';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { getDb } from '@/lib/db';
 import { logJoinFailure } from '@/lib/join-events';
 import {
@@ -47,36 +46,11 @@ export const dynamic = 'force-dynamic';
  * a lobby that fails at the Join button.
  */
 
-export const metadata: Metadata = { title: 'Join your meeting, redMeet' };
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  return appointmentMetadata((await params).id, 'Join your meeting');
+}
 
 const OBJECT_ID_RE = /^[a-fA-F0-9]{24}$/;
-
-function Shell({
-  color,
-  children,
-}: {
-  color: string;
-  children: React.ReactNode;
-}) {
-  const style = {
-    '--primary-color': color,
-    '--highlight-color': lightenColor(color, 20),
-  } as CSSProperties;
-  return (
-    <div className="min-h-screen bg-bg pb-10 text-text-primary" style={style}>
-      <header className="border-b border-border">
-        <div className="mx-auto flex w-full max-w-4xl items-center justify-between px-4 py-3 sm:px-6 sm:py-4">
-          <Link href="/" className="flex items-center gap-2 transition hover:opacity-80">
-            <img src="/icons/redbtn-logo.png" alt="" className="h-7 w-7 rounded-md" />
-            <span className="text-sm font-medium">redMeet</span>
-          </Link>
-          <ThemeToggle />
-        </div>
-      </header>
-      <main className="mx-auto w-full max-w-4xl px-3 pt-4 sm:px-6 sm:pt-10">{children}</main>
-    </div>
-  );
-}
 
 function Message({ title, body }: { title: string; body: string }) {
   return (
@@ -106,6 +80,15 @@ export default async function JoinPage({
   // instant meeting (Epic 8) has no type by design; the name
   // the page shows is the title the host gave it.
   if (!host || (!type && booking.kind !== 'instant')) notFound();
+  const brand = await guestBrand(host);
+  const shellColor = host.color;
+  function Shell({ children }: { children: React.ReactNode }) {
+    return (
+      <BookingShell brand={brand} color={shellColor}>
+        <main className="mx-auto w-full max-w-4xl px-3 pt-4 sm:px-6 sm:pt-10">{children}</main>
+      </BookingShell>
+    );
+  }
   const meetingName = type?.name ?? (booking.title || 'Instant meeting');
 
   // Host mode: the session, not the query string, decides.
@@ -132,7 +115,7 @@ export default async function JoinPage({
       // itself is never logged, only the mismatch.
       logJoinFailure('bad_token', { bookingId: id, role: 'guest', detail: 'join_page' });
       return (
-        <Shell color={host.color}>
+        <Shell>
           <Message
             title="That join link is not valid"
             body={
@@ -158,7 +141,7 @@ export default async function JoinPage({
     (booking.removedIdentities ?? []).includes(guestIdentityFor(id))
   ) {
     return (
-      <Shell color={host.color}>
+      <Shell>
         <Message
           title="You were removed from the meeting"
           body="The host removed you from this meeting, so this link no longer works. If that is a surprise, reply to your calendar invite and ask the host."
@@ -170,7 +153,7 @@ export default async function JoinPage({
   const phase = roomPhase(booking, new Date());
   if (phase === 'cancelled') {
     return (
-      <Shell color={host.color}>
+      <Shell>
         <Message
           title="This meeting was cancelled"
           body={`${meetingName} with ${host.displayName} was cancelled, so there is no room to join. If that is a surprise, reply to your calendar invite and ask the host.`}
@@ -180,7 +163,7 @@ export default async function JoinPage({
   }
   if (phase === 'closed') {
     return (
-      <Shell color={host.color}>
+      <Shell>
         <Message
           title="This meeting has ended"
           body="The room for this meeting has closed. If you still need to talk, book a new time from the host's page."
@@ -205,7 +188,7 @@ export default async function JoinPage({
   const timeLabel = `${timeFmt.format(booking.start)} to ${timeFmt.format(booking.end)}`;
 
   return (
-    <Shell color={host.color}>
+    <Shell>
       <JoinLobby
         bookingId={String(booking._id)}
         mode={hostMode ? 'host' : 'guest'}

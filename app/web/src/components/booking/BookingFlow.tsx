@@ -61,10 +61,14 @@ export default function BookingFlow({
   slug,
   meeting,
   hostName,
+  embedded,
+  onBack,
 }: {
   slug: string;
   meeting: FlowMeeting;
   hostName: string;
+  embedded?: boolean;
+  onBack?: () => void;
 }) {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -128,19 +132,20 @@ export default function BookingFlow({
     : '';
 
   return (
-    <div className="mx-auto mt-6 flex w-full max-w-5xl flex-col space-y-4 rounded-2xl border border-border bg-bg-secondary md:mt-10">
-      <div className="border-b border-border">
-        <a
-          href={`/${slug}`}
-          className="block w-full cursor-pointer px-5 py-4 text-sm font-medium hover:opacity-80"
-          style={{ color: 'var(--primary-color)' }}
-        >
-          ← Back to Meetings
-        </a>
-      </div>
+    <div className="booking-flow mx-auto mt-6 flex w-full max-w-5xl flex-col space-y-4 rounded-2xl border border-border bg-bg-secondary md:mt-10">
+      {(!embedded || onBack) && (
+        <div className="border-b border-border">
+          {onBack ? (
+            <button onClick={onBack} className="cursor-pointer px-5 py-4 text-sm font-medium">← Back to meetings</button>
+          ) : (
+            <a href={`/${slug}`} className="block w-full px-5 py-4 text-sm font-medium hover:opacity-80"
+              style={{ color: 'var(--link-color, var(--primary-color))' }}>← Back to meetings</a>
+          )}
+        </div>
+      )}
 
-      <div className="space-y-4 px-2 pb-6 md:flex md:space-x-4 md:space-y-0 md:px-6">
-        <div className="mx-auto mt-2 md:w-1/2">
+      <div className="space-y-4 px-2 pt-3 pb-6 md:flex md:space-x-4 md:space-y-0 md:px-6">
+        <div className="mx-auto mt-2 min-w-0 md:w-1/2">
           <div className="rounded-xl border border-border bg-bg p-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-medium text-text-primary">{meeting.name}</h3>
@@ -194,12 +199,13 @@ export default function BookingFlow({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
           <div className="text-center">
             <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-white/10 border-t-white/60" />
-            <div className="mt-4 text-lg text-text-primary">Scheduling...</div>
+            <div className="mt-4 text-lg text-white">Scheduling...</div>
           </div>
         </div>
       )}
       {result && (
         <ResultMessage
+          embedded={embedded}
           message={result}
           bookingId={resultBookingId}
           onClose={() => {
@@ -261,7 +267,7 @@ function DatePicker({
         {cells.map((cell) => (
           <button
             key={cell.date}
-            className={`aspect-square h-12 p-0 text-center ${
+            className={`aspect-square w-full max-w-12 p-0 text-center ${
               cell.disabled
                 ? 'unavailable-date'
                 : selected === cell.date
@@ -320,12 +326,12 @@ function TimePicker({
           <h3 className="text-lg font-medium text-text-primary">{prettyDate}</h3>
           {degraded && !calendarConnected && (
             <p className="text-xs text-amber-500">
-              The host has not connected a calendar yet, so these times come from redMeet bookings only.
+              The host has not connected a calendar yet, so these times reflect appointments booked here only.
             </p>
           )}
           {degraded && calendarConnected && (
             <p className="text-xs text-amber-500">
-              Calendar check is unavailable right now, so these times come from redMeet bookings only.
+              Calendar check is unavailable right now, so these times reflect appointments booked here only.
             </p>
           )}
           {times.length === 0 ? (
@@ -337,7 +343,7 @@ function TimePicker({
                   key={t}
                   className={`w-full cursor-pointer select-none rounded-lg p-2 transition ${
                     time === t
-                      ? 'text-white'
+                      ? 'booking-action text-white'
                       : 'border border-border bg-bg text-text-primary hover:border-[var(--primary-color)]'
                   }`}
                   style={time === t ? { backgroundColor: 'var(--primary-color)' } : undefined}
@@ -506,7 +512,7 @@ function GuestForm({
       )}
       {error && <p className="text-sm text-red-400">{error}</p>}
       <button
-        className={`w-full cursor-pointer rounded-lg p-3 font-medium text-white transition hover:brightness-110 ${ready ? '' : 'opacity-50'}`}
+        className={`w-full cursor-pointer rounded-lg p-3 booking-action font-medium text-white transition hover:brightness-110 ${ready ? '' : 'opacity-50'}`}
         style={{ backgroundColor: 'var(--primary-color)' }}
         disabled={!ready}
         type="submit"
@@ -521,10 +527,12 @@ function GuestForm({
 }
 
 function ResultMessage({
+  embedded,
   message,
   bookingId,
   onClose,
 }: {
+  embedded?: boolean;
   message: string;
   bookingId?: string | null;
   onClose: () => void;
@@ -537,6 +545,8 @@ function ResultMessage({
           {bookingId && (
             <a
               href={`/booked/${bookingId}`}
+              target={embedded ? '_blank' : undefined}
+              rel="noopener noreferrer"
               className="cursor-pointer rounded-xl border border-border px-5 py-2.5 font-medium text-text-primary transition hover:brightness-110"
             >
               View your booking
@@ -544,7 +554,7 @@ function ResultMessage({
           )}
           <button
             onClick={onClose}
-            className="cursor-pointer rounded-xl px-5 py-2.5 font-medium text-white transition hover:brightness-110"
+            className="cursor-pointer rounded-xl px-5 py-2.5 booking-action font-medium text-white transition hover:brightness-110"
             style={{ backgroundColor: 'var(--primary-color)' }}
           >
             Close

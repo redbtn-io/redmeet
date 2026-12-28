@@ -14,6 +14,7 @@ import {
   type Slot,
 } from '@redmeet/core';
 
+import { guestBrand } from '@/lib/branding';
 import { createCalendarEvent, deleteCalendarEvent, getBusyIntervals } from '@/lib/calendar';
 import {
   CalendarNotConnectedError,
@@ -175,6 +176,7 @@ export async function attemptCalendarWrite(
   booking.calendarAttempts = (booking.calendarAttempts ?? 0) + 1;
   booking.lastCalendarAttemptAt = new Date();
   try {
+    const brand = await guestBrand(host);
     const { eventId, calendarId } = await createCalendarEvent(
       { token: resolved.token, connectionId: resolved.writeTarget.connectionId },
       host.timeZone,
@@ -189,7 +191,7 @@ export async function attemptCalendarWrite(
           // calendar event learns the meeting will be
           // recorded before it happens, in plain words.
           booking.recordAutomatically ? 'This meeting will be recorded.' : '',
-          `Booked via redMeet (https://meet.redbtn.io/${host.slug}/${type.slug})`,
+          brand ? `Booked with ${brand.name}` : `Booked via redMeet (https://meet.redbtn.io/${host.slug}/${type.slug})`,
         ]
           .filter(Boolean)
           .join('\n'),

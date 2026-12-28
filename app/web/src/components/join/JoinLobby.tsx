@@ -1049,7 +1049,7 @@ export function JoinLobby(props: JoinLobbyProps) {
               </p>
               <p className="mt-1 text-sm text-text-secondary">
                 {previewState === 'denied'
-                  ? 'redMeet needs your permission to use them. Check the camera icon in your browser address bar, allow access, then try again. You can also join without video, or just listen.'
+                  ? 'This meeting needs your permission to use them. Check the camera icon in your browser address bar, allow access, then try again. You can also join without video, or just listen.'
                   : 'This device does not seem to have a camera or microphone available. You can still join and listen.'}
               </p>
               <div className="mt-3 flex flex-wrap gap-2">

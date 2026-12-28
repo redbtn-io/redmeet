@@ -2,10 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { resolveEdgeSession, resolveEdgeSessionLive } from '@redbtn/redauth/edge';
 import { authPlan, deploymentBrand, resolveBrand, signInUrl } from '@redbtn/redlabel';
+import { isValidSlug, siteOrigin } from '@redmeet/core';
 import { REGISTRY } from '@redbtn/redlabel/brands';
 
 /**
- * The gate: redirect, and nothing else.
+ * The gate: redirect, the guest CSP and authentication.
  *
  * **`proxy.ts`, not `middleware.ts`.** Both names work on Next 16.3 today, but
  * `middleware` is deprecated with a scheduled removal, and the failure mode on
@@ -18,7 +19,13 @@ import { REGISTRY } from '@redbtn/redlabel/brands';
 export const PATHNAME_HEADER = 'x-redmeet-pathname';
 export const NONCE_HEADER = 'x-redmeet-nonce';
 
-/** Public surface. `/` is the landing page with the sign-in button. */
+export const EMBED_HEADER = 'x-redmeet-embed-site';
+
+function isEmbed(pathname: string) {
+  const match = /^\/book\/([a-z0-9-]+)\/embed$/.exec(pathname);
+  return !!match && isValidSlug(match[1]!);
+}
+
 const ALWAYS_OPEN = ['/', '/api/health'];
 
 export const config = {
@@ -33,7 +40,7 @@ export const config = {
 const RESERVED_FIRST = new Set(['app', 'api', 'signout']);
 
 function isExempt(pathname: string): boolean {
-  if (ALWAYS_OPEN.includes(pathname)) return true;
+  if (ALWAYS_OPEN.includes(pathname) || isEmbed(pathname)) return true;
   // Public booking API: profile lookup, availability, booking creation.
   // The routes do their own validation; there is no session to gate on.
   if (pathname.startsWith('/api/public/')) return true;
@@ -92,7 +99,7 @@ function liveKitConnectSrc(): string[] {
   }
 }
 
-function contentSecurityPolicy(_nonce: string): string {
+function contentSecurityPolicy(_nonce: string, site: string | null): string {
   // Next.js App Router emits inline <script> tags for the RSC payload
   // (self.__next_f.push) WITHOUT nonces — a nonce in script-src makes
   // browsers IGNORE 'unsafe-inline', silently disabling the directive meant
@@ -111,7 +118,7 @@ function contentSecurityPolicy(_nonce: string): string {
     "font-src 'self' data:",
     `connect-src 'self' ${liveKitConnectSrc().join(' ')}`.trim(),
     "object-src 'none'",
-    "frame-ancestors 'none'",
+    `frame-ancestors ${site ?? "'none'"}`,
     "base-uri 'self'",
     "form-action 'self'",
     'upgrade-insecure-requests',
@@ -126,7 +133,13 @@ function proceed(request: NextRequest, pathname: string): NextResponse {
   headers.set(PATHNAME_HEADER, pathname);
   const nonce = mintNonce();
   headers.set(NONCE_HEADER, nonce);
-  const csp = contentSecurityPolicy(nonce);
+  // Guests can frame only the dedicated scheduling widget. The page
+  // separately verifies the saved site and entitlement before rendering.
+  headers.delete(EMBED_HEADER);
+  const sites = request.nextUrl.searchParams.getAll('site');
+  const site = isEmbed(pathname) && sites.length === 1 ? siteOrigin(sites[0]!) : null;
+  if (site) headers.set(EMBED_HEADER, site);
+  const csp = contentSecurityPolicy(nonce, site);
   headers.set('content-security-policy', csp);
   const response = NextResponse.next({ request: { headers } });
   response.headers.set('content-security-policy', csp);

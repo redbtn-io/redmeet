@@ -1,12 +1,12 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import type { CSSProperties } from 'react';
 
-import { lightenColor } from '@redmeet/core';
+import { BookingShell } from '@/components/booking/BookingShell';
+import { guestBrand } from '@/lib/branding';
+import { appointmentMetadata } from '@/lib/guest-metadata';
 
 import { CopyButton } from '@/components/CopyButton';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { getDb } from '@/lib/db';
 import { logger } from '@/lib/log';
 import { ensureBookingRoom, guestJoinUrlFor, roomOpensAt } from '@/lib/rooms';
@@ -27,7 +27,9 @@ export const dynamic = 'force-dynamic';
  * pending invite says exactly that.
  */
 
-export const metadata: Metadata = { title: 'Your booking, redMeet' };
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  return appointmentMetadata((await params).id, 'Your booking');
+}
 
 const OBJECT_ID_RE = /^[a-fA-F0-9]{24}$/;
 
@@ -97,26 +99,11 @@ export default async function BookedPage({
       : booking.status === 'cancelled'
         ? 'This slot has been released. If you were invited, a cancellation notice follows from Google Calendar.'
         : booking.status === 'pending_calendar'
-          ? 'Your slot is held. The calendar invite has not gone out yet, because the host calendar is not connected. Your host can see this booking in redMeet.'
+          ? 'Your slot is held. The calendar invite has not gone out yet, because the host calendar is not connected. Your host can see this booking.'
           : 'Your slot is held. The calendar invite hit a snag on our side, and we are retrying it. When it lands, it will come from Google Calendar.';
 
-  const style = {
-    '--primary-color': host.color,
-    '--highlight-color': lightenColor(host.color, 20),
-  } as CSSProperties;
-
   return (
-    <div className="min-h-screen bg-bg pb-10 text-text-primary" style={style}>
-      <header className="border-b border-border">
-        <div className="mx-auto flex w-full max-w-3xl items-center justify-between px-6 py-4">
-          <Link href="/" className="flex items-center gap-2 transition hover:opacity-80">
-            <img src="/icons/redbtn-logo.png" alt="" className="h-7 w-7 rounded-md" />
-            <span className="text-sm font-medium">redMeet</span>
-          </Link>
-          <ThemeToggle />
-        </div>
-      </header>
-
+    <BookingShell brand={await guestBrand(host)} color={host.color}>
       <main className="mx-auto w-full max-w-3xl px-6 pt-10">
         <div className="rounded-2xl border border-border bg-bg-secondary p-8">
           <h1 className="text-2xl font-semibold">{heading}</h1>
@@ -190,6 +177,6 @@ export default async function BookedPage({
           </div>
         </div>
       </main>
-    </div>
+    </BookingShell>
   );
 }
