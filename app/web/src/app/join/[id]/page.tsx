@@ -200,6 +200,8 @@ export default async function JoinPage({
         timeLabel={timeLabel}
         opensAt={roomOpensAt(booking).toISOString()}
         closesAt={roomClosesAt(booking).toISOString()}
+        opensLabel={timeFmt.format(roomOpensAt(booking))}
+        closesLabel={timeFmt.format(roomClosesAt(booking))}
         entryMode={booking.entryMode ?? 'open'}
         kind={booking.kind ?? 'booked'}
         willRecord={booking.recordAutomatically === true}
