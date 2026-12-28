@@ -120,7 +120,11 @@ function contentSecurityPolicy(_nonce: string, site: string | null): string {
     "object-src 'none'",
     `frame-ancestors ${site ?? "'none'"}`,
     "base-uri 'self'",
-    "form-action 'self'",
+    // Chrome holds the redirect after a form to this rule too, and a
+    // sign-out goes on to accounts. Named on every page, not only on the
+    // dashboard: the logo on a public page leads a signed-in host there
+    // without a new load, and the first page's policy stays in force.
+    `form-action 'self' ${authPlan(deploymentBrand(REGISTRY)).accountsUrl ?? ''}`.trim(),
     'upgrade-insecure-requests',
   ].join('; ');
 }
