@@ -257,6 +257,32 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
     expect(retried.calendarAttempts).toBe(2);
   }, 30000);
 
+  it('still lands the invite for a booking whose meeting type was deleted', async () => {
+    const doomed = await MeetType.create({
+      hostId: host._id,
+      slug: 'doomed',
+      name: 'Doomed call',
+      lengthMinutes: 30,
+      active: true,
+      sort: 2,
+    });
+    insertFails = true;
+    const { slots } = await bookings.availabilityFor(host, doomed, date);
+    const booking = await bookings.createBooking(host, doomed, inputFor(slots[0]!.label, 'Late Guest'));
+    expect(booking.status).toBe('calendar_failed');
+    // What the delete route does to a type with bookings.
+    const slug = `deleted-${String(doomed._id)}`;
+    await MeetType.updateOne({ _id: doomed._id }, { $set: { active: false, deletedAt: new Date(), slug } });
+
+    insertFails = false;
+    const retried = await bookings.retryBookingCalendar(host, booking);
+    expect(retried.status).toBe('confirmed');
+    const args = insertArgs[insertArgs.length - 1]!;
+    expect(args.summary).toBe('Doomed call with Late Guest');
+    // The type's page is gone, so the invite names the host's.
+    expect(String(args.description)).toContain('(https://meet.redbtn.io/calhost)');
+  }, 30000);
+
   it('reconciliation rescues a stale failed booking and respects the attempt cap', async () => {
     insertFails = true;
     const label = await firstFreeLabel();

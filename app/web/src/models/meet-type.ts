@@ -56,6 +56,15 @@ export interface MeetTypeDoc {
   closeLagMinutes?: number;
   extensionMinutes?: number;
   extensionsAllowed?: number;
+  /**
+   * When the host deleted this type while bookings still
+   * referred to it. The record stays for them: the join page,
+   * the confirmation, the agenda and the calendar retry all
+   * read it. For everyone else it is gone: never active, never
+   * listed, and its slug is given up (deleted-<id>) so the
+   * link can be used again.
+   */
+  deletedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -77,6 +86,7 @@ const meetTypeSchema = new Schema<MeetTypeDoc>(
     closeLagMinutes: Number,
     extensionMinutes: Number,
     extensionsAllowed: Number,
+    deletedAt: Date,
   },
   { timestamps: true },
 );
