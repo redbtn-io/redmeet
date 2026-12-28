@@ -156,7 +156,9 @@ export default async function JoinPage({
       <Shell>
         <Message
           title="This meeting was cancelled"
-          body={`${meetingName} with ${host.displayName} was cancelled, so there is no room to join. If that is a surprise, reply to your calendar invite and ask the host.`}
+          body={`${meetingName} with ${host.displayName} was cancelled, so there is no room to join. If that is a surprise, ${
+            booking.kind === 'instant' ? 'ask the host' : 'reply to your calendar invite and ask the host'
+          }.`}
         />
       </Shell>
     );

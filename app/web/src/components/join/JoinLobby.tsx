@@ -722,7 +722,9 @@ export function JoinLobby(props: JoinLobbyProps) {
         // for an ended meeting or a dead server.
         setFull(true);
         setGoneMessage(
-          'This meeting is full. Every seat is taken right now. If someone leaves, a seat opens up, so you can check again in a bit. Or reply to your calendar invite and ask the host about another time.',
+          `This meeting is full. Every seat is taken right now. If someone leaves, a seat opens up, so you can check again in a bit. Or ${
+            isInstant ? 'ask' : 'reply to your calendar invite and ask'
+          } the host about another time.`,
         );
         setScreen('gone');
       } else if (code === 'room_closed') {
@@ -826,7 +828,8 @@ export function JoinLobby(props: JoinLobbyProps) {
         <h1 className="text-2xl font-semibold">You were removed from the meeting</h1>
         <p className="mt-2 text-sm text-text-secondary">
           The host removed you from {props.meetingName}, so this link no longer works.
-          If that is a surprise, reply to your calendar invite and ask the host.
+          If that is a surprise,{' '}
+          {isInstant ? 'ask the host.' : 'reply to your calendar invite and ask the host.'}
         </p>
       </div>
     );
