@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { formatTimeOfDay, validateAvailabilityWindows, type AvailabilityWindows } from '@redmeet/core';
 
 import { Card, PageHeader } from '../ui';
+import { BrandingCard } from './BrandingCard';
 
 interface SelectionEntry {
   connectionId: string;
@@ -275,6 +276,7 @@ export default function Settings() {
         <CalendarCard host={host} setHost={setHost} onSaved={setSaved} />
 
         <HoursCard host={host} setHost={setHost} onSaved={setSaved} />
+        <BrandingCard name={host.displayName} color={host.color} bookingUrl={host.bookingUrl} />
       </div>
 
       <Card className="mt-6">

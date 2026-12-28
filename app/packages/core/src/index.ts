@@ -7,8 +7,10 @@
 import { z } from 'zod';
 
 import { SLOT_STEP_MINUTES, parseTimeOfDay } from './availability';
+import { hexColorSchema } from './branding';
 
 export * from './availability';
+export * from './branding';
 
 /* ---------------- slugs ---------------- */
 
@@ -63,10 +65,6 @@ export function slugify(input: string): string {
 }
 
 /* ---------------- shared shapes ---------------- */
-
-export const hexColorSchema = z
-  .string()
-  .regex(/^#[0-9a-fA-F]{6}$/, 'Use a hex colour like #dc2626');
 
 /**
  * One calendar a host has ticked to block slots: a (connection,
