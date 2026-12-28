@@ -5,6 +5,7 @@ import { meetingTypePatchSchema } from '@redmeet/core';
 import { badRequest, gate, notFound } from '@/lib/api-gate';
 import { getDb } from '@/lib/db';
 import { ensureHost, meetingTypeJson } from '@/lib/hosts';
+import { MeetBooking } from '@/models/meet-booking';
 import { MeetType } from '@/models/meet-type';
 
 export const dynamic = 'force-dynamic';
@@ -31,7 +32,7 @@ export async function PATCH(
   }
 
   await getDb();
-  const type = await MeetType.findOne({ _id: id, hostId: host._id });
+  const type = await MeetType.findOne({ _id: id, hostId: host._id, deletedAt: null });
   if (!type) return notFound('Meeting type not found');
   if (parsed.data.slug && parsed.data.slug !== type.slug) {
     const clash = await MeetType.exists({ hostId: host._id, slug: parsed.data.slug });
@@ -42,7 +43,12 @@ export async function PATCH(
   return NextResponse.json({ meetingType: meetingTypeJson(type) });
 }
 
-/** DELETE /api/v0/meeting-types/:id, owner-scoped delete. */
+/**
+ * DELETE /api/v0/meeting-types/:id, owner-scoped delete. A booking
+ * reads its type for as long as it exists, so a type with bookings
+ * keeps its record, marked deleted (see models/meet-type.ts). One
+ * without bookings is removed.
+ */
 export async function DELETE(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -52,7 +58,13 @@ export async function DELETE(
   const host = await ensureHost(gated.user);
   const { id } = await params;
   await getDb();
-  const deleted = await MeetType.findOneAndDelete({ _id: id, hostId: host._id });
+  const booked = await MeetBooking.exists({ meetTypeId: id });
+  const deleted = booked
+    ? await MeetType.findOneAndUpdate(
+        { _id: id, hostId: host._id, deletedAt: null },
+        { $set: { active: false, deletedAt: new Date(), slug: `deleted-${id}` } },
+      )
+    : await MeetType.findOneAndDelete({ _id: id, hostId: host._id });
   if (!deleted) return notFound('Meeting type not found');
   return NextResponse.json({ ok: true });
 }

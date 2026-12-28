@@ -64,7 +64,7 @@ export async function getHostBySlug(slug: string): Promise<MeetHostDoc | null> {
 
 export async function listMeetingTypes(hostId: MeetHostDoc['_id'], activeOnly = false): Promise<MeetTypeDoc[]> {
   await getDb();
-  return MeetType.find(activeOnly ? { hostId, active: true } : { hostId }).sort({ sort: 1, createdAt: 1 });
+  return MeetType.find(activeOnly ? { hostId, active: true } : { hostId, deletedAt: null }).sort({ sort: 1, createdAt: 1 });
 }
 
 /* ---------------- serializers ---------------- */

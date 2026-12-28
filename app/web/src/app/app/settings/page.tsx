@@ -322,7 +322,11 @@ export default function Settings() {
                 Bookable
               </label>
               <button
-                onClick={() => void deleteType(t.id)}
+                onClick={() => {
+                  if (window.confirm(`Delete ${t.name}? Meetings already booked keep working.`)) {
+                    void deleteType(t.id);
+                  }
+                }}
                 className="text-xs text-text-secondary underline-offset-4 hover:text-text-primary hover:underline"
               >
                 Delete

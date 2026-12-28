@@ -177,6 +177,8 @@ export async function attemptCalendarWrite(
   booking.lastCalendarAttemptAt = new Date();
   try {
     const brand = await guestBrand(host);
+    // A deleted type has no page any more; the host's still is.
+    const page = type.deletedAt ? host.slug : `${host.slug}/${type.slug}`;
     const { eventId, calendarId } = await createCalendarEvent(
       { token: resolved.token, connectionId: resolved.writeTarget.connectionId },
       host.timeZone,
@@ -191,7 +193,7 @@ export async function attemptCalendarWrite(
           // calendar event learns the meeting will be
           // recorded before it happens, in plain words.
           booking.recordAutomatically ? 'This meeting will be recorded.' : '',
-          brand ? `Booked with ${brand.name}` : `Booked via redMeet (https://meet.redbtn.io/${host.slug}/${type.slug})`,
+          brand ? `Booked with ${brand.name}` : `Booked via redMeet (https://meet.redbtn.io/${page})`,
         ]
           .filter(Boolean)
           .join('\n'),
@@ -454,7 +456,7 @@ export function bookingJson(booking: MeetBookingDoc, type?: MeetTypeDoc) {
     // An instant meeting has no type; its name is the title the
     // host gave it, or the plain default.
     meetingName: type?.name ?? (booking.kind === 'instant' ? booking.title || 'Instant meeting' : ''),
-    meetingSlug: type?.slug ?? '',
+    meetingSlug: type && !type.deletedAt ? type.slug : '',
     calendarEventId: booking.calendarEventId ?? null,
     calendarError: booking.calendarError ?? null,
     calendarAttempts: booking.calendarAttempts ?? 0,
