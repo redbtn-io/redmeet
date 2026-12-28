@@ -6,6 +6,7 @@ import { badRequest, notFound } from '@/lib/api-gate';
 import { BookingConflictError, bookingJson, createBooking } from '@/lib/bookings';
 import { getDb } from '@/lib/db';
 import { getHostBySlug } from '@/lib/hosts';
+import { plainWords } from '@/lib/plain-words';
 import { MeetType } from '@/models/meet-type';
 
 export const dynamic = 'force-dynamic';
@@ -29,7 +30,10 @@ export async function POST(
   } catch {
     return badRequest('Request body must be JSON');
   }
-  const parsed = bookingInputSchema.safeParse(body);
+  const parsed = bookingInputSchema.safeParse(
+    body,
+    plainWords({ name: 'Name', email: 'Email', comments: 'Comments' }),
+  );
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? 'Check the form and try again');
   }
