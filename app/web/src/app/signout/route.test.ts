@@ -45,8 +45,16 @@ describe('signing out', () => {
     accounts.close();
   });
 
-  const signOut = (cookie = 'theme=dark; red_session=the.session.jwt') =>
-    POST(new Request('https://meet.example.org/signout', { method: 'POST', headers: { cookie } }));
+  const signOut = (
+    cookie = 'theme=dark; red_session=the.session.jwt',
+    sentFrom: Record<string, string> = {},
+  ) =>
+    POST(
+      new Request('https://meet.example.org/signout', {
+        method: 'POST',
+        headers: { cookie, ...sentFrom },
+      }),
+    );
 
   function expectSignedOut(res: Response): void {
     expect(res.status).toBe(303);
@@ -94,6 +102,33 @@ describe('signing out', () => {
     ]);
     expect(lines.join()).not.toContain('the.session.jwt');
   }, 15000);
+
+  it('works from our own pages, by the public address and by the one in the request', async () => {
+    const ours: Record<string, string>[] = [
+      { origin: 'https://meet.redbtn.io', 'sec-fetch-site': 'same-origin' },
+      { origin: 'https://meet.example.org' },
+      { 'sec-fetch-site': 'same-origin' },
+      {},
+    ];
+    for (const sentFrom of ours) expectSignedOut(await signOut(undefined, sentFrom));
+    expect(calls.length).toBe(4);
+  });
+
+  it('refuses every other page, and leaves the session and the cookies alone', async () => {
+    const others: Record<string, string>[] = [
+      { origin: 'https://other.redbtn.io', 'sec-fetch-site': 'same-site' },
+      { origin: 'https://foreign.example', 'sec-fetch-site': 'cross-site' },
+      { origin: 'null' },
+      { 'sec-fetch-site': 'same-site' },
+      { 'sec-fetch-site': 'cross-site' },
+    ];
+    for (const sentFrom of others) {
+      const res = await signOut(undefined, sentFrom);
+      expect(res.status).toBe(403);
+      expect(res.headers.getSetCookie()).toEqual([]);
+    }
+    expect(calls).toEqual([]);
+  });
 
   it('a GET, which is what a link prefetch sends, does nothing', async () => {
     const res = await GET();
