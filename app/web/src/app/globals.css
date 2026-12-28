@@ -246,3 +246,45 @@
   color: var(--text-secondary);
   opacity: 0.6;
 }
+
+/* A guest's booking theme is scoped to the scheduler. It never changes
+   the signed-in dashboard or the visitor's saved app theme. */
+.host-brand {
+  --bg: var(--paper);
+  --bg-primary: var(--paper);
+  --bg-secondary: color-mix(in srgb, var(--paper) 18%, white);
+  --bg-tertiary: color-mix(in srgb, var(--ink) 7%, var(--paper));
+  --bg-elevated: var(--bg-secondary);
+  --bg-hover: var(--bg-tertiary);
+  --text-primary: color-mix(in srgb, var(--ink) 89%, var(--paper));
+  --text-secondary: color-mix(in srgb, var(--ink) 68%, var(--paper));
+  --border: color-mix(in srgb, var(--ink) 19%, var(--paper));
+  --accent: var(--primary-color);
+  --text-muted: var(--text-secondary);
+  --link-color: var(--text-primary);
+  --border-focus: var(--primary-color);
+  background: var(--paper);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.host-brand[data-scheme="dark"] {
+  --bg-secondary: color-mix(in srgb, var(--paper) 89%, black);
+}
+.host-brand header { border-color: var(--border); }
+.host-brand .host-initial { display: none; }
+.host-brand .booking-flow { margin: 1.5rem auto 0; max-width: 58rem; }
+.host-brand .selected-date, .host-brand .available-date:hover,
+.host-brand .booking-flow .booking-action { color: var(--on-accent); }
+.host-brand .booking-flow :is(.text-red-400, .text-amber-500) { color: var(--text-primary); font-weight: 600; }
+.host-brand .booking-flow .input-field { background: var(--bg-primary); }
+.host-brand :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.host-brand ::selection { background: var(--accent); color: var(--on-accent); }
+.host-brand .booking-flow .booking-action { box-shadow: 0 0 0 1px var(--border); }
+.host-brand.booking-embed .booking-flow { margin-top: 0; border: none; border-radius: 0; }
+.host-brand.booking-embed { background: var(--bg-secondary); }
+.host-brand.booking-embed header { background: var(--bg-secondary); }
+.host-brand .meeting-item { border-left: 4px solid var(--primary-color); }
+@media (max-width: 767px) {
+  .booking-flow .input-field { font-size: 16px; }
+  .booking-embed .booking-flow .month-button { padding: 0.6rem; }
+}

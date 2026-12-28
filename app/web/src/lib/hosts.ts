@@ -141,3 +141,14 @@ export function hostPublicJson(host: MeetHostDoc, types: MeetTypeDoc[]) {
     })),
   };
 }
+
+/** The only meeting fields sent to the guest scheduler. */
+export function flowMeeting(type: MeetTypeDoc) {
+  return {
+    link: type.slug,
+    name: type.name,
+    description: type.description,
+    length: type.lengthMinutes,
+    willRecord: type.recordAutomatically === true,
+  };
+}

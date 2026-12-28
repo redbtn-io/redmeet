@@ -147,6 +147,39 @@ export async function deleteCalendarEvent(
   );
 }
 
+/**
+ * Create a new secondary calendar on the connection the auth names,
+ * under the host's own credential. The gateway's calendars.insert
+ * adds it to the owner's calendar list automatically, so it shows
+ * up in gcal_calendarlist_list (and therefore in the settings
+ * picker and the profile route's selection re-proof) straight
+ * away. Returns the created calendar's id and summary.
+ */
+export async function createCalendar(
+  auth: GatewayAuth,
+  summary: string,
+  timeZone: string,
+): Promise<{ id: string; summary: string; timeZone: string | null }> {
+  const created = await callGatewayTool<{ id?: string; summary?: string; timeZone?: string }>(
+    NAMESPACE,
+    'gcal_calendars_insert',
+    { summary, timeZone },
+    auth,
+  );
+  if (!created?.id) throw new Error('calendar create returned no calendar id');
+  return { id: created.id, summary: created.summary ?? summary, timeZone: created.timeZone ?? null };
+}
+
+/**
+ * Delete a calendar on the connection the auth names, under the
+ * host's own credential. Used to undo a calendar created from
+ * Settings; the route re-proves ownership of both the connection
+ * and the calendar before calling this.
+ */
+export async function deleteCalendar(auth: GatewayAuth, calendarId: string): Promise<void> {
+  await callGatewayTool(NAMESPACE, 'gcal_calendars_delete', { calendarId }, auth);
+}
+
 export interface GoogleAccountSummary {
   connectionId: string;
   email: string;

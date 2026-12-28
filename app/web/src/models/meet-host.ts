@@ -1,4 +1,5 @@
 import 'server-only';
+import type { Branding } from '@redmeet/core';
 import { model, models, Schema, Types, type Model } from 'mongoose';
 
 /**
@@ -72,6 +73,10 @@ export interface MeetHostDoc {
   bio: string;
   /** Hex colour, e.g. #dc2626. */
   color: string;
+  branding?: Branding | null;
+  /** Loaded separately for the owner and the public logo handler only. */
+  brandLogo?: string | null;
+  brandLogoUpdatedAt?: Date | null;
   timeZone: string;
   /**
    * The host's booking hours (weekday and weekend windows). Absent on
@@ -158,6 +163,14 @@ const availabilityWindowsSchema = new Schema<AvailabilityWindowsDoc>(
   { _id: false },
 );
 
+const branding = new Schema<Branding>({
+  enabled: { type: Boolean, required: true },
+  name: { type: String, required: true },
+  accent: { type: String, required: true },
+  background: { type: String, required: true },
+  sites: { type: [String], default: [] },
+}, { _id: false });
+
 const meetHostSchema = new Schema<MeetHostDoc>(
   {
     ownerId: { type: String, required: true, unique: true, index: true },
@@ -166,6 +179,9 @@ const meetHostSchema = new Schema<MeetHostDoc>(
     displayName: { type: String, required: true },
     bio: { type: String, default: '' },
     color: { type: String, default: '#dc2626' },
+    branding: { type: branding, default: null },
+    brandLogo: { type: String, select: false },
+    brandLogoUpdatedAt: { type: Date },
     timeZone: { type: String, default: 'America/New_York' },
     availabilityWindows: {
       type: availabilityWindowsSchema,
