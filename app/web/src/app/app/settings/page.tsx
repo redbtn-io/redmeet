@@ -87,6 +87,16 @@ const labelCls = 'mb-1 block text-xs font-medium uppercase tracking-wider text-t
 
 const UNREACHABLE = 'Could not reach the server. Try again.';
 
+/** The text of an error line. `onNew` hears of every new one. */
+function useError(onNew: () => void) {
+  const [error, setText] = useState<string | null>(null);
+  function setError(text: string | null) {
+    setText(text);
+    if (text) onNew();
+  }
+  return [error, setError] as const;
+}
+
 function pairKey(connectionId: string, calendarId: string): string {
   return `${connectionId}|${calendarId}`;
 }
@@ -109,7 +119,10 @@ export default function Settings() {
   const [types, setTypes] = useState<MeetingType[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
   const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const [error, setError] = useState<string | null>(null);
+  // The lines above the cards and a card's own error are kept in view at
+  // the same spot, so only the newest is: an older one stays in its place.
+  const [cardErrorNewest, setCardErrorNewest] = useState(false);
+  const [error, setError] = useError(() => setCardErrorNewest(false));
   const [draft, setDraft] = useState({
     slug: '',
     name: '',
@@ -145,6 +158,7 @@ export default function Settings() {
   function showSaved(note: string) {
     clearTimeout(savedTimer.current);
     setSaved(note);
+    setCardErrorNewest(false);
     savedTimer.current = setTimeout(() => setSaved(null), 2500);
   }
 
@@ -260,7 +274,7 @@ export default function Settings() {
       {/* Kept in view: on a phone the button that was pressed can be
           several screens below this. Solid, since the page scrolls
           behind it. */}
-      <div className="sticky top-[69px] z-30 md:top-4">
+      <div className={`${cardErrorNewest ? '' : 'sticky'} top-[69px] z-30 md:top-4`}>
         {error && (
           <p className="mb-4 rounded-lg border border-accent/40 bg-[color-mix(in_srgb,var(--accent)_10%,var(--bg-primary))] px-3 py-2 text-sm">{error}</p>
         )}
@@ -337,9 +351,21 @@ export default function Settings() {
           </form>
         </Card>
 
-        <CalendarCard host={host} setHost={setHost} onSaved={showSaved} />
+        <CalendarCard
+          host={host}
+          setHost={setHost}
+          onSaved={showSaved}
+          onError={() => setCardErrorNewest(true)}
+          errorInView={cardErrorNewest}
+        />
 
-        <HoursCard host={host} setHost={setHost} onSaved={showSaved} />
+        <HoursCard
+          host={host}
+          setHost={setHost}
+          onSaved={showSaved}
+          onError={() => setCardErrorNewest(true)}
+          errorInView={cardErrorNewest}
+        />
         <BrandingCard name={host.displayName} color={host.color} bookingUrl={host.bookingUrl} />
       </div>
 
@@ -598,10 +624,14 @@ function CalendarCard({
   host,
   setHost,
   onSaved,
+  onError,
+  errorInView,
 }: {
   host: Host;
   setHost: (h: Host) => void;
   onSaved: (note: string) => void;
+  onError: () => void;
+  errorInView: boolean;
 }) {
   const [groups, setGroups] = useState<AccountGroup[] | null>(null);
   const [groupsError, setGroupsError] = useState<string | null>(null);
@@ -611,7 +641,7 @@ function CalendarCard({
   const [accounts, setAccounts] = useState<GoogleAccount[] | null>(null);
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
-  const [flowError, setFlowError] = useState<string | null>(null);
+  const [flowError, setFlowError] = useError(onError);
   const [creating, setCreating] = useState(false);
   const [newCalAccount, setNewCalAccount] = useState('');
   const [newCalName, setNewCalName] = useState('redMeet bookings');
@@ -871,7 +901,7 @@ function CalendarCard({
       </div>
 
       {flowError && (
-        <p className="mb-4 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">{flowError}</p>
+        <p className={`${errorInView ? 'sticky' : ''} top-[69px] z-30 mb-4 rounded-lg border border-accent/40 bg-[color-mix(in_srgb,var(--accent)_10%,var(--bg-secondary))] px-3 py-2 text-sm md:top-4`}>{flowError}</p>
       )}
 
       {host.calendarConnected ? (
@@ -1155,13 +1185,17 @@ function HoursCard({
   host,
   setHost,
   onSaved,
+  onError,
+  errorInView,
 }: {
   host: Host;
   setHost: (h: Host) => void;
   onSaved: (note: string) => void;
+  onError: () => void;
+  errorInView: boolean;
 }) {
   const [draft, setDraft] = useState<AvailabilityWindows>(host.availabilityWindows);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useError(onError);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -1210,7 +1244,7 @@ function HoursCard({
     <Card>
       <h3 className="mb-4 font-semibold">Booking hours</h3>
       {error && (
-        <p className="mb-4 rounded-lg border border-accent/40 bg-accent/10 px-3 py-2 text-sm">{error}</p>
+        <p className={`${errorInView ? 'sticky' : ''} top-[69px] z-30 mb-4 rounded-lg border border-accent/40 bg-[color-mix(in_srgb,var(--accent)_10%,var(--bg-secondary))] px-3 py-2 text-sm md:top-4`}>{error}</p>
       )}
       <form className="space-y-5" onSubmit={save}>
         <p className="text-sm text-text-secondary">
