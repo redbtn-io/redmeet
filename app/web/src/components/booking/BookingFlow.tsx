@@ -110,6 +110,14 @@ export default function BookingFlow({
     };
   }, [date, slug, meeting.link]);
 
+  // A phone-sized frame has its own scroll area. Keep the next step in
+  // view, even when a guest chose a slot at the end of a long list.
+  useEffect(() => {
+    if (!embedded) return;
+    window.scrollTo(0, 0);
+    document.getElementById('time-picker')?.scrollTo(0, 0);
+  }, [embedded, date, time]);
+
   function switchMonth(direction: number) {
     const next = new Date(year, month + direction, 1);
     const current = new Date();
@@ -146,10 +154,10 @@ export default function BookingFlow({
 
       <div className="space-y-4 px-2 pt-3 pb-6 md:flex md:space-x-4 md:space-y-0 md:px-6">
         <div className="mx-auto mt-2 min-w-0 md:w-1/2">
-          <div className="rounded-xl border border-border bg-bg p-4">
+          <div className="meeting-summary rounded-xl border border-border bg-bg p-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-medium text-text-primary">{meeting.name}</h3>
-              <p className="text-xs uppercase text-text-secondary">Eastern Time</p>
+              {!embedded && <p className="text-xs uppercase text-text-secondary">Eastern Time</p>}
             </div>
             <p className="mt-2 text-sm text-text-secondary">
               {meeting.description || `Meet with ${hostName}.`}
@@ -162,21 +170,30 @@ export default function BookingFlow({
               </p>
             )}
           </div>
-          <br />
-          <DatePicker
-            year={year}
-            month={month}
-            cells={cells}
-            selected={date}
-            onSelect={setDate}
-            onMonth={switchMonth}
-            loading={loadingTimes}
-          />
+          {embedded && date && (
+            <button type="button" className="mt-2 min-h-10 px-2 text-sm font-medium underline underline-offset-4 md:hidden"
+              onClick={() => { setTime(null); setDate(null); }}>
+              ← Change date
+            </button>
+          )}
+          <div className={embedded && date ? 'hidden md:block' : ''}>
+            <br />
+            <DatePicker
+              year={year}
+              month={month}
+              cells={cells}
+              selected={date}
+              onSelect={setDate}
+              onMonth={switchMonth}
+              loading={loadingTimes}
+            />
+          </div>
         </div>
 
         <div className={`flex pb-6 md:max-h-[648px] ${date ? 'w-full md:w-1/2 md:pl-6' : 'hidden md:block md:w-0'}`}>
           {date && (
             <TimePicker
+              embedded={embedded}
               slug={slug}
               meeting={meeting}
               date={date}
@@ -286,6 +303,7 @@ function DatePicker({
 }
 
 function TimePicker({
+  embedded,
   slug,
   meeting,
   date,
@@ -304,6 +322,7 @@ function TimePicker({
   meeting: FlowMeeting;
   date: string;
   prettyDate: string;
+  embedded?: boolean;
   times: string[];
   time: string | null;
   setTime: (t: string | null) => void;
@@ -334,7 +353,13 @@ function TimePicker({
               Calendar check is unavailable right now, so these times reflect appointments booked here only.
             </p>
           )}
-          {times.length === 0 ? (
+          {embedded && time ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="booking-action rounded-lg bg-accent px-4 py-2 font-medium">{time}</span>
+              <button type="button" className="min-h-10 cursor-pointer px-2 text-sm underline underline-offset-4"
+                onClick={() => setTime(null)}>Change time</button>
+            </div>
+          ) : times.length === 0 ? (
             <p className="text-sm text-text-secondary">No times available this day. Try another date.</p>
           ) : (
             <div className="grid grid-cols-2 gap-2">
@@ -354,15 +379,17 @@ function TimePicker({
               ))}
             </div>
           )}
-          <GuestForm
-            slug={slug}
-            meeting={meeting}
-            date={date}
-            time={time}
-            setSubmitting={setSubmitting}
-            setResult={setResult}
-            setResultBookingId={setResultBookingId}
-          />
+          <div hidden={embedded && !time}>
+            <GuestForm
+              slug={slug}
+              meeting={meeting}
+              date={date}
+              time={time}
+              setSubmitting={setSubmitting}
+              setResult={setResult}
+              setResultBookingId={setResultBookingId}
+            />
+          </div>
         </>
       )}
     </div>
@@ -467,6 +494,7 @@ function GuestForm({
     <form className="space-y-2" onSubmit={clickSubmit}>
       <input
         type="text"
+        aria-label="Name"
         placeholder="Name"
         className="input-field"
         value={name}
@@ -475,6 +503,7 @@ function GuestForm({
       />
       <input
         type="email"
+        aria-label="Email"
         placeholder="Email"
         className="input-field"
         value={email}
@@ -484,8 +513,9 @@ function GuestForm({
       <div className="flex space-x-2">
         <input
           type="tel"
+          aria-label="Phone Number"
           placeholder="Phone Number"
-          className="input-field"
+          className="input-field min-w-0"
           style={{ flex: 2 }}
           value={phoneNumber}
           onChange={(e) => changeNumber(e.target.value)}
@@ -503,6 +533,7 @@ function GuestForm({
       </div>
       {comments !== false && (
         <textarea
+          aria-label="Comments"
           placeholder="Comments"
           className="input-field resize-none"
           value={comments}

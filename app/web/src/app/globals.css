@@ -283,7 +283,13 @@
 .host-brand.booking-embed .booking-flow { margin-top: 0; border: none; border-radius: 0; }
 .host-brand.booking-embed { background: var(--bg-secondary); }
 .host-brand.booking-embed header { background: var(--bg-secondary); }
-.host-brand .meeting-item { border-left: 4px solid var(--primary-color); }
+.host-brand .meeting-item, .host-brand .meeting-summary {
+  border-inline-start: 4px solid var(--primary-color);
+}
+.host-brand .available-date:not(:hover):not(.off-month-date) {
+  background-color: color-mix(in srgb, var(--primary-color) 10%, transparent);
+  font-weight: 600;
+}
 @media (max-width: 767px) {
   .booking-flow .input-field { font-size: 16px; }
   .booking-embed .booking-flow .month-button { padding: 0.6rem; }
