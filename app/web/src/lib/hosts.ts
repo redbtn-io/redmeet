@@ -138,6 +138,7 @@ export function hostPublicJson(host: MeetHostDoc, types: MeetTypeDoc[]) {
       name: t.name,
       description: t.description,
       length: t.lengthMinutes,
+      willRecord: t.recordAutomatically === true,
     })),
   };
 }
