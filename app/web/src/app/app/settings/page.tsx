@@ -114,16 +114,20 @@ export default function Settings() {
   });
 
   async function load() {
-    const [me, t] = await Promise.all([
-      fetch('/api/v0/me').then((r) => r.json()),
-      fetch('/api/v0/meeting-types').then((r) => r.json()),
-    ]);
-    setHost(me.host);
-    setTypes(t.meetingTypes ?? []);
+    try {
+      const [me, t] = await Promise.all([
+        fetch('/api/v0/me').then((r) => (r.ok ? r.json() : Promise.reject(new Error('me')))),
+        fetch('/api/v0/meeting-types').then((r) => (r.ok ? r.json() : Promise.reject(new Error('types')))),
+      ]);
+      setHost(me.host);
+      setTypes(t.meetingTypes ?? []);
+    } catch {
+      setError('Could not load your settings. Try again in a moment.');
+    }
   }
 
   useEffect(() => {
-    load().catch(() => setError('Could not load your settings.'));
+    void load();
   }, []);
 
   async function saveProfile(patch: Record<string, unknown>, note: string) {
@@ -190,7 +194,13 @@ export default function Settings() {
     return (
       <>
         <PageHeader title="Settings" />
-        <p className="text-sm text-text-secondary">{error ?? 'Loading...'}</p>
+        {error ? (
+          <Card>
+            <p className="text-sm text-text-secondary">{error}</p>
+          </Card>
+        ) : (
+          <p className="text-sm text-text-secondary">Loading...</p>
+        )}
       </>
     );
   }
