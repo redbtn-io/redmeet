@@ -25,7 +25,8 @@ export default async function SchedulerPage({ params }: Props) {
   if (!type) redirect(`/${host.slug}`);
   return (
     <BookingShell color={host.color} brand={await guestBrand(host)} zone={host.timeZone}>
-      <BookingFlow slug={host.slug} hostName={host.displayName} meeting={flowMeeting(type)} />
+      <BookingFlow slug={host.slug} hostName={host.displayName} meeting={flowMeeting(type)}
+        servedOn={new Date().toISOString().slice(0, 10)} />
     </BookingShell>
   );
 }
