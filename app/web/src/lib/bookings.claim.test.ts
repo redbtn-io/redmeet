@@ -12,6 +12,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { weekdayAhead } from '../../test/weekday';
+
 const TEST_URI = process.env.TEST_MONGODB_URI;
 
 describe.skipIf(!TEST_URI)('atomic slot claim', () => {
@@ -55,9 +57,7 @@ describe.skipIf(!TEST_URI)('atomic slot claim', () => {
 
     // A weekday at least 4 days out, so every slot clears the
     // same-day lead time rule in any timezone the test runs in.
-    const day = new Date(Date.now() + 4 * 24 * 60 * 60 * 1000);
-    while (day.getDay() === 0 || day.getDay() === 6) day.setDate(day.getDate() + 1);
-    date = day.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    date = weekdayAhead(4);
     const { slots } = await bookings.availabilityFor(host, type, date);
     expect(slots.length).toBeGreaterThan(0);
     label = slots[0]!.label;
@@ -116,9 +116,7 @@ describe.skipIf(!TEST_URI)('atomic slot claim', () => {
   it('frees the slot again when the host cancels', async () => {
     // Its own day, so no other test's bookings (or their buffer
     // slots) interfere with the availability answer.
-    const day = new Date(Date.now() + 11 * 24 * 60 * 60 * 1000);
-    while (day.getDay() === 0 || day.getDay() === 6) day.setDate(day.getDate() + 1);
-    const date2 = day.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const date2 = weekdayAhead(11);
     const { slots } = await bookings.availabilityFor(host, type, date2);
     const target = slots[0]!;
     const booking = await bookings.createBooking(host, type, {

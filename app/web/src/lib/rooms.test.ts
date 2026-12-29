@@ -13,6 +13,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { weekdayAhead } from '../../test/weekday';
+
 const TEST_URI = process.env.TEST_MONGODB_URI;
 
 function ownDbUri(uri: string): string {
@@ -79,9 +81,7 @@ describe.skipIf(!TEST_URI)('booking rooms (Epic 1)', () => {
   });
 
   async function bookSlot(name: string, daysOut: number) {
-    const day = new Date(Date.now() + daysOut * 24 * 60 * 60 * 1000);
-    while (day.getDay() === 0 || day.getDay() === 6) day.setDate(day.getDate() + 1);
-    const date = day.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    const date = weekdayAhead(daysOut);
     const { slots } = await bookings.availabilityFor(host, type, date);
     expect(slots.length).toBeGreaterThan(0);
     return bookings.createBooking(host, type, {

@@ -13,6 +13,8 @@
 import { createServer, type Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { weekdayAhead } from '../../test/weekday';
+
 const TEST_URI = process.env.TEST_MONGODB_URI;
 
 describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
@@ -146,9 +148,7 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
       sort: 0,
     });
 
-    const day = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000);
-    while (day.getDay() === 0 || day.getDay() === 6) day.setDate(day.getDate() + 1);
-    date = day.toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+    date = weekdayAhead(5);
   }, 30000);
 
   afterAll(async () => {
