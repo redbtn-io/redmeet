@@ -118,8 +118,9 @@ export default function BookingFlow({
   const cells = useMemo(() => buildMonth(year, month, new Date(day)), [year, month, day]);
 
   useEffect(() => {
-    if (!date) return;
-    setLoadingTimes(true);
+    // Off without a day: "Change date" in an embed can take it away while its
+    // times load, and nothing would unlock the calendar again.
+    setLoadingTimes(!!date);
     setTime(null);
   }, [date, slug, meeting.link]);
 
