@@ -33,7 +33,8 @@ export default async function EmbedPage({ params }: Props) {
   const meetings = (await listMeetingTypes(host._id, true)).map(flowMeeting);
   return (
     <BookingShell brand={brand} color={host.color} zone={host.timeZone} embedded>
-      <BookingEmbed slug={host.slug} hostName={host.displayName} bio={host.bio} meetings={meetings} />
+      <BookingEmbed slug={host.slug} hostName={host.displayName} bio={host.bio} meetings={meetings}
+        servedOn={new Date().toISOString().slice(0, 10)} />
     </BookingShell>
   );
 }

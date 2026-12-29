@@ -34,9 +34,19 @@ function toDateStr(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function buildMonth(year: number, month: number): DayCell[] {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+/**
+ * The guest's date. The page is first drawn on the server and then by React in
+ * the browser, and both have to agree or React draws all of it again and loses
+ * the light theme. So the first drawing goes by the server's date.
+ */
+function useToday(servedOn: string): Date {
+  const [inBrowser, setInBrowser] = useState(false);
+  useEffect(() => setInBrowser(true), []);
+  const now = inBrowser ? new Date() : new Date(`${servedOn}T00:00`);
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+}
+
+function buildMonth(year: number, month: number, today: Date): DayCell[] {
   const horizon = new Date(today.getFullYear(), today.getMonth() + 2, today.getDate());
   const first = new Date(year, month, 1);
   const startOffset = first.getDay(); // Sunday start, as the original header (S M T W T F S)
@@ -74,18 +84,23 @@ export default function BookingFlow({
   slug,
   meeting,
   hostName,
+  servedOn,
   embedded,
   onBack,
 }: {
   slug: string;
   meeting: FlowMeeting;
   hostName: string;
+  /** The server's date, YYYY-MM-DD. */
+  servedOn: string;
   embedded?: boolean;
   onBack?: () => void;
 }) {
-  const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth());
+  const today = useToday(servedOn);
+  const [monthsAhead, setMonthsAhead] = useState(0);
+  const shown = new Date(today.getFullYear(), today.getMonth() + monthsAhead);
+  const year = shown.getFullYear();
+  const month = shown.getMonth();
   const [date, setDate] = useState<string | null>(null);
   // null when they could not be loaded, which is not the same as none.
   const [times, setTimes] = useState<string[] | null>([]);
@@ -99,7 +114,8 @@ export default function BookingFlow({
   const [rereads, setRereads] = useState(0);
   const guest = useGuestDetails();
 
-  const cells = useMemo(() => buildMonth(year, month), [year, month]);
+  const day = today.getTime();
+  const cells = useMemo(() => buildMonth(year, month, new Date(day)), [year, month, day]);
 
   useEffect(() => {
     if (!date) return;
@@ -153,16 +169,7 @@ export default function BookingFlow({
   }, [embedded, date, time]);
 
   function switchMonth(direction: number) {
-    const next = new Date(year, month + direction, 1);
-    const current = new Date();
-    if (
-      next.getFullYear() < current.getFullYear() ||
-      (next.getFullYear() === current.getFullYear() && next.getMonth() < current.getMonth())
-    ) {
-      return;
-    }
-    setYear(next.getFullYear());
-    setMonth(next.getMonth());
+    setMonthsAhead((n) => Math.max(0, n + direction));
   }
 
   const prettyDate = date
@@ -213,8 +220,7 @@ export default function BookingFlow({
           <div className={embedded && date ? 'hidden md:block' : ''}>
             <br />
             <DatePicker
-              year={year}
-              month={month}
+              title={`${shown.toLocaleString('en-US', { month: 'long' })} ${year !== today.getFullYear() ? year : ''}`}
               cells={cells}
               selected={date}
               onSelect={setDate}
@@ -275,27 +281,20 @@ export default function BookingFlow({
 }
 
 function DatePicker({
-  year,
-  month,
+  title,
   cells,
   selected,
   onSelect,
   onMonth,
   loading,
 }: {
-  year: number;
-  month: number;
+  title: string;
   cells: DayCell[];
   selected: string | null;
   onSelect: (date: string) => void;
   onMonth: (direction: number) => void;
   loading: boolean;
 }) {
-  // The server builds the days with its own date, and React keeps the markup
-  // it finds. Drawn once more here, or an evening guest finds today greyed out.
-  const [inBrowser, setInBrowser] = useState(false);
-  useEffect(() => setInBrowser(true), []);
-
   return (
     <div className="space-y-5 p-2 md:p-0">
       <h2 className="select-none text-xl font-bold text-text-primary">Select a Date &amp; Time</h2>
@@ -305,10 +304,7 @@ function DatePicker({
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
           </svg>
         </button>
-        <h3 className="select-none text-2xl font-medium text-text-primary">
-          {new Date(year, month).toLocaleString('default', { month: 'long' })}{' '}
-          {year !== new Date().getFullYear() ? year : ''}
-        </h3>
+        <h3 className="select-none text-2xl font-medium text-text-primary">{title}</h3>
         <button onClick={() => onMonth(1)} className="month-button" aria-label="Next month">
           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" className="h-3 w-3">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
@@ -324,7 +320,7 @@ function DatePicker({
         <div>F</div>
         <div>S</div>
       </div>
-      <div key={inBrowser ? 'guest' : 'server'} className="mb-6 grid grid-cols-7 justify-items-center gap-2 md:mb-0">
+      <div className="mb-6 grid grid-cols-7 justify-items-center gap-2 md:mb-0">
         {cells.map((cell) => (
           <button
             key={cell.date}
