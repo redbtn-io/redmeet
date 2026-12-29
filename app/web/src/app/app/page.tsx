@@ -57,6 +57,13 @@ function formatDuration(seconds: number | null): string {
   return m > 0 ? `${m} min ${s} sec` : `${s} sec`;
 }
 
+/** The agenda's bookings. A failed read throws: an empty agenda would say that nobody has booked. */
+async function readBookings(): Promise<Booking[]> {
+  const res = await fetch('/api/v0/bookings');
+  if (!res.ok) throw new Error('bookings');
+  return (await res.json()).bookings ?? [];
+}
+
 /**
  * Dashboard, the port of the original's Schedule page: your booking
  * link up top, your agenda below, booking cards in your colour. The
@@ -83,8 +90,7 @@ export default function Dashboard() {
   const [instantCopied, setInstantCopied] = useState(false);
 
   async function loadBookings() {
-    const b = await fetch('/api/v0/bookings').then((r) => (r.ok ? r.json() : { bookings: [] }));
-    setBookings(b.bookings ?? []);
+    setBookings(await readBookings());
   }
 
   useEffect(() => {
@@ -92,13 +98,13 @@ export default function Dashboard() {
     Promise.all([
       fetch('/api/v0/me').then((r) => (r.ok ? r.json() : Promise.reject(new Error('me')))),
       fetch('/api/v0/meeting-types').then((r) => (r.ok ? r.json() : { meetingTypes: [] })),
-      fetch('/api/v0/bookings').then((r) => (r.ok ? r.json() : { bookings: [] })),
+      readBookings(),
     ])
       .then(([me, t, b]) => {
         if (!live) return;
         setHost(me.host);
         setTypes(t.meetingTypes ?? []);
-        setBookings(b.bookings ?? []);
+        setBookings(b);
       })
       .catch(() => live && setError('Could not load your dashboard. Try again in a moment.'));
     return () => {
