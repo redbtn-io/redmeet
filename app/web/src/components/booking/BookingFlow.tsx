@@ -291,6 +291,11 @@ function DatePicker({
   onMonth: (direction: number) => void;
   loading: boolean;
 }) {
+  // The server builds the days with its own date, and React keeps the markup
+  // it finds. Drawn once more here, or an evening guest finds today greyed out.
+  const [inBrowser, setInBrowser] = useState(false);
+  useEffect(() => setInBrowser(true), []);
+
   return (
     <div className="space-y-5 p-2 md:p-0">
       <h2 className="select-none text-xl font-bold text-text-primary">Select a Date &amp; Time</h2>
@@ -319,7 +324,7 @@ function DatePicker({
         <div>F</div>
         <div>S</div>
       </div>
-      <div className="mb-6 grid grid-cols-7 justify-items-center gap-2 md:mb-0">
+      <div key={inBrowser ? 'guest' : 'server'} className="mb-6 grid grid-cols-7 justify-items-center gap-2 md:mb-0">
         {cells.map((cell) => (
           <button
             key={cell.date}
