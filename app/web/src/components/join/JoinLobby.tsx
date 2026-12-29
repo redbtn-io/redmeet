@@ -622,8 +622,11 @@ export function JoinLobby(props: JoinLobbyProps) {
       // guest sees the removal message and not a fake
       // connection failure. The host asks too, because the
       // meeting can be ended from the dashboard. A disconnect
-      // we asked for (Leave) is none of these.
+      // we asked for (Leave) is none of these. Neither is a
+      // connect that fails: it disconnects just before it
+      // throws, and the catch below has the words for it.
       room.on(RoomEvent.Disconnected, () => {
+        if (phase === 'connect') return;
         if (roomRef.current !== room) return;
         roomRef.current = null;
         if (intentionalLeaveRef.current) return;
