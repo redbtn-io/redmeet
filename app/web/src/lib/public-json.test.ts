@@ -220,4 +220,20 @@ describe.skipIf(!TEST_URI)('public JSON', () => {
     expect(body.color).toBe('#0ea5e9');
     expect(body.brand).toEqual(BRAND);
   });
+
+  it('a refused join link says how to dress the refusal, and nothing about the meeting', async () => {
+    const made = await makeBooking();
+    await rooms.ensureBookingRoom(made, type);
+    guestBrand.mockResolvedValueOnce(BRAND);
+    const res = await joinInfoGET(new Request('http://test.local/x?t=wrong'), {
+      params: Promise.resolve({ id: String(made._id) }),
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({
+      error: 'That join link is not valid',
+      code: 'bad_token',
+      kind: 'booked',
+      brand: BRAND,
+    });
+  });
 });
