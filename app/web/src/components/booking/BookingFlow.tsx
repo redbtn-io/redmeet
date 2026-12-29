@@ -586,13 +586,12 @@ function GuestForm({
           value={phoneNumber}
           onChange={(e) => changeNumber(e.target.value)}
         />
+        {/* Without a type it is the form's first submit button, and Return in a field presses it. */}
         <button
+          type="button"
           className="cursor-pointer rounded-lg border border-border p-2 text-text-primary"
           style={{ flex: 1 }}
-          onClick={(e) => {
-            e.preventDefault();
-            setComments(comments !== false ? false : '');
-          }}
+          onClick={() => setComments(comments !== false ? false : '')}
         >
           Comments <span style={{ color: 'var(--primary-color)' }}>{comments !== false ? '▲' : '▼'}</span>
         </button>
