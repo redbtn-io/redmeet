@@ -4,6 +4,7 @@ import { gate, notFound } from '@/lib/api-gate';
 import { getDb } from '@/lib/db';
 import { ensureHost } from '@/lib/hosts';
 import { resolveMeetingSettings } from '@/lib/meeting-settings';
+import { keepRemovedOut } from '@/lib/moderation';
 import { recordingStateFor } from '@/lib/recording';
 import { roomClosesAt, roomExtensionsLeft, roomPhase } from '@/lib/rooms';
 import { MeetBooking } from '@/models/meet-booking';
@@ -30,11 +31,17 @@ export async function GET(
   await getDb();
   const booking = await MeetBooking.findOne({ _id: id, hostId: host._id });
   if (!booking) return notFound('No such booking');
+  // The host's room asks every few seconds, which makes this
+  // the moment to look. The answer does not wait for it.
+  void keepRemovedOut(booking);
 
   const state = booking.guestAdmissionState ?? 'none';
   return NextResponse.json({
     entryMode: booking.entryMode ?? 'open',
     phase: roomPhase(booking, new Date()),
+    // The same as in the guest's join-info: over, whatever the
+    // clock says.
+    ended: booking.roomStatus === 'closed',
     // Epic 6: the recording state rides the poll the host's
     // room already makes, so the host's indicator and the
     // start announcement are server driven like the guest's.

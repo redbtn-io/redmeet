@@ -124,10 +124,12 @@ type PreviewState = 'starting' | 'ready' | 'denied' | 'unavailable';
 type Admission = 'none' | 'waiting' | 'admitted' | 'denied';
 type BlurProcessor = Awaited<ReturnType<typeof createBlurProcessor>>;
 
-interface JoinInfo {
+export interface JoinInfo {
   phase?: string;
   admissionState?: Admission;
   removed?: boolean;
+  ended?: boolean;
+  recording?: { status: string; startedAt: string | null };
 }
 
 export function JoinLobby(props: JoinLobbyProps) {
@@ -983,7 +985,7 @@ export function JoinLobby(props: JoinLobbyProps) {
         devices={devicesRef.current}
         bookingId={bookingId}
         isHost={mode === 'host'}
-        guestToken={guestToken}
+        loadJoinInfo={fetchJoinInfo}
         inviteUrl={mode === 'host' ? (props.inviteUrl ?? null) : null}
         meetingName={props.meetingName}
         hostName={props.hostName}

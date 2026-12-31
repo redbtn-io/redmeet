@@ -339,10 +339,20 @@ describe.skipIf(!TEST_URI)('moderation routes (Epic 4)', () => {
       String(booking._id),
       `t=${booking.guestJoinToken}`,
     );
-    expect(((await info.json()) as { phase?: string }).phase).toBe('closed');
+    expect(await info.json()).toMatchObject({ phase: 'closed', ended: true });
     // The host's room asks its own route why it was disconnected.
     const own = await waiting(hostJwt, String(booking._id));
-    expect(((await own.json()) as { phase?: string }).phase).toBe('closed');
+    expect(await own.json()).toMatchObject({ phase: 'closed', ended: true });
+  });
+
+  it('a room whose time is up is closed, and not ended: people may still be in it', async () => {
+    const booking = await makeBooking(openType, 'Long Guest');
+    booking.roomExpiresAt = new Date(Date.now() - 1000);
+    await booking.save();
+    const info = await guestCall(joinInfoGET, String(booking._id), `t=${booking.guestJoinToken}`);
+    expect(await info.json()).toMatchObject({ phase: 'closed', ended: false });
+    const own = await waiting(hostJwt, String(booking._id));
+    expect(await own.json()).toMatchObject({ phase: 'closed', ended: false });
   });
 
   it('the host poll says when the room closes and whether it can be extended', async () => {
