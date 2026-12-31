@@ -182,8 +182,7 @@ type DeviceKind = keyof typeof KIND_LABEL;
  * Ask the server how the meeting stands: every few seconds,
  * and at once when the connection goes or comes back. Whoever
  * is cut off hears of nothing, neither that the host removed
- * them nor that the meeting ended, and LiveKit lets them back
- * in with the ticket they have.
+ * them nor that the meeting ended.
  */
 function keepAsking(room: Room, ask: () => Promise<void>): () => void {
   const events = [RoomEvent.SignalReconnecting, RoomEvent.Reconnecting, RoomEvent.Reconnected] as const;

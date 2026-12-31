@@ -23,7 +23,7 @@ npm run test:e2e -w web
 - Neither the app (`local-only.mjs`) nor a page in the browser reaches
   anything outside this machine, except that the browser asks the STUN
   servers LiveKit names for its own address. The calendar gateway is a
-  stand-in.
+  stand-in (`gateway.ts`).
 - Leave out `--node-ip 127.0.0.1`: Chromium has no route to it, and every
   join then waits for a media connection that never comes.
 - `next dev` runs React's strict mode, which mounts everything twice. To see

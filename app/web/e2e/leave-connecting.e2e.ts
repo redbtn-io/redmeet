@@ -54,6 +54,14 @@ const publishing = (kind: string): Omit<Step, 'name'> => ({
   release: ({ stage }) => stage.media.release(),
 });
 
+/** A blurred picture is made by the page: what it shows is no camera track. */
+const isBlurred = (page: Page, testId: string) =>
+  page.getByTestId(testId).first().evaluate((el) => {
+    const video = (el.matches('video') ? el : el.querySelector('video')) as HTMLVideoElement | null;
+    const [shown] = (video?.srcObject as MediaStream | null)?.getVideoTracks() ?? [];
+    return !!shown && !window.devices.given.includes(shown);
+  });
+
 const STEPS: Step[] = [
   {
     name: 'the ticket is on its way',
@@ -117,13 +125,7 @@ const STEPS: Step[] = [
     name: 'the blur is loading',
     blur: true,
     prepare: async (scene) => {
-      // The preview has its own, and what it shows then is no camera track.
-      await until('a blurred preview', () =>
-        scene.page.getByTestId('preview-video').evaluate((video: HTMLVideoElement) => {
-          const [shown] = (video.srcObject as MediaStream | null)?.getVideoTracks() ?? [];
-          return !!shown && !window.devices.given.includes(shown);
-        }),
-      );
+      await until('a blurred preview', () => isBlurred(scene.page, 'preview-video'));
       await holdRequests(/\/mediapipe\//)(scene);
     },
     reached: () => until('a request for the blur', () => held.length > 0),
@@ -201,6 +203,21 @@ describe.skipIf(!ready)('leaving while connecting', () => {
     await page.getByTestId('leave-button').click();
     await page.getByTestId('join-left').waitFor();
     await until('an empty room', async () => (await stage.inRoom(room)).size === 0);
+    expect(await devicesOn(page)).toEqual([]);
+    await page.context().close();
+  });
+
+  it('joins with the background blurred, when nobody leaves', async () => {
+    const { page, room, reports } = await lobby(true);
+    await previewOn(page);
+    await until('a blurred preview', () => isBlurred(page, 'preview-video'));
+    await page.getByTestId('join-button').click();
+    await page.getByTestId('meeting-room').waitFor();
+    await until('both devices in the room', async () => [...(await stage.inRoom(room)).values()].join() === '2');
+    await until('a blurred picture in the room', () => isBlurred(page, 'room-grid'));
+    expect(reports).toEqual(['joined']);
+    await page.getByTestId('leave-button').click();
+    await page.getByTestId('join-left').waitFor();
     expect(await devicesOn(page)).toEqual([]);
     await page.context().close();
   });
