@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { isWholePhone, phoneText } from '@/lib/phone';
 
 /**
  * The booking flow, ported from the original 2025 redMeet
@@ -66,6 +68,10 @@ function buildMonth(year: number, month: number, today: Date): DayCell[] {
   while (cells.length > 35 && cells.slice(35).every((c) => !c.inMonth)) cells.splice(35);
   return cells;
 }
+
+/** A random name, also on a page without HTTPS, where randomUUID is missing. */
+const randomName = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) => n.toString(16).padStart(2, '0')).join('');
 
 /**
  * What a guest types. The flow holds it, because the form is taken away
@@ -474,17 +480,9 @@ function GuestForm({
 }) {
   const { name, setName, email, setEmail, phoneNumber, setPhoneNumber, comments, setComments } = guest;
   const [error, setError] = useState<string | null>(null);
-
-  function changeNumber(value: string) {
-    const digits = value.replace(/\D/g, '').slice(0, 10);
-    if (digits.length > 3) {
-      setPhoneNumber(
-        `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}${digits.length > 6 ? `-${digits.slice(6, 10)}` : ''}`,
-      );
-    } else {
-      setPhoneNumber(digits);
-    }
-  }
+  // Without an answer nobody here knows whether the booking was made. The
+  // server does, when the same details come again under the same name.
+  const attempt = useRef({ details: '', name: '' });
 
   async function clickSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -497,24 +495,27 @@ function GuestForm({
       setError('Please enter a valid email address.');
       return;
     }
-    if (phoneNumber && phoneNumber.replace(/\D/g, '').length < 10) {
+    if (phoneNumber && !isWholePhone(phoneNumber)) {
       setError('Please enter a valid phone number, or clear it.');
       return;
     }
     if (!time || !date) return;
+    const input = {
+      date,
+      time,
+      name,
+      email,
+      phone: phoneNumber,
+      comments: comments === false ? '' : comments,
+    };
+    const details = JSON.stringify(input);
+    if (attempt.current.details !== details) attempt.current = { details, name: randomName() };
     setSubmitting(true);
     try {
       const res = await fetch(`/api/public/${slug}/${meeting.link}/book`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          date,
-          time,
-          name,
-          email,
-          phone: phoneNumber,
-          comments: comments === false ? '' : comments,
-        }),
+        body: JSON.stringify({ ...input, attempt: attempt.current.name }),
       });
       const data = await res.json().catch(() => ({}));
       const pretty = new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
@@ -527,7 +528,7 @@ function GuestForm({
       } else if (res.ok && data.booking) {
         setResultBookingId(data.booking.id ?? null);
         setResult(
-          data.booking.status === 'pending_calendar'
+          data.booking.status === 'pending_calendar' && data.booking.calendarError
             ? `Your booking is in for ${time} on ${pretty}. The host has not connected a calendar, so no email invite is coming. Open your booking for the meeting link.`
             : `Your request is in for ${time} on ${pretty}. The calendar invite hit a snag on our side, so watch your email for confirmation.`,
         );
@@ -546,7 +547,7 @@ function GuestForm({
       }
       if (booked || res.status === 409) rereadTimes();
     } catch {
-      setError('Could not reach the server. Try again.');
+      setError('Could not reach the server. Try again: you will not be booked twice.');
     } finally {
       setSubmitting(false);
     }
@@ -581,7 +582,7 @@ function GuestForm({
           className="input-field min-w-0"
           style={{ flex: 2 }}
           value={phoneNumber}
-          onChange={(e) => changeNumber(e.target.value)}
+          onChange={(e) => setPhoneNumber(phoneText(e.target.value))}
         />
         {/* Without a type it is the form's first submit button, and Return in a field presses it. */}
         <button
