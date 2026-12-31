@@ -29,7 +29,9 @@ export async function GET(request: Request): Promise<NextResponse> {
  * those listings, never from the request. This is the same ownership
  * discipline as the connect flow, applied to selections: a caller can
  * narrow or widen their own selection, but can never point their host
- * at a connection or calendar that is not theirs.
+ * at a connection or calendar that is not theirs. An account that is
+ * still linked but cannot be read right now keeps what is stored for
+ * it, which was proven when it was stored, and takes nothing new.
  */
 async function applyCalendarSelection(
   host: MeetHostDoc & { save: () => Promise<unknown> },
@@ -66,12 +68,18 @@ async function applyCalendarSelection(
   const seen = new Set<string>();
   const involved = [...new Set(selection.calendars.map((e) => e.connectionId))];
   for (const connectionId of involved) {
-    let calendars;
+    let calendars: { id: string; summary: string }[];
     try {
       calendars = await listCalendars({ token, connectionId });
     } catch (error) {
       logger.warn('selection calendar list failed', { error: String(error) });
-      return { error: 'Could not verify the calendars on one of your accounts. Try again.', status: 502 };
+      calendars = (host.calendarSelection ?? [])
+        .filter((e) => e.connectionId === connectionId)
+        .map((e) => ({ id: e.calendarId, summary: e.summary }));
+      const known = new Set(calendars.map((c) => c.id));
+      if (selection.calendars.some((e) => e.connectionId === connectionId && !known.has(e.calendarId))) {
+        return { error: 'Could not verify the calendars on one of your accounts. Try again.', status: 502 };
+      }
     }
     const byId = new Map(calendars.map((c) => [c.id, c]));
     for (const entry of selection.calendars.filter((e) => e.connectionId === connectionId)) {
