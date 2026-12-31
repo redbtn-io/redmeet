@@ -284,6 +284,7 @@ export async function createBooking(
           guestEmail: input.email,
           guestPhone: input.phone ?? '',
           comments: input.comments ?? '',
+          attempt: input.attempt,
           start: new Date(slot.startMs),
           end: new Date(slot.endMs),
           status: 'pending_calendar',
@@ -331,6 +332,36 @@ export async function createBooking(
 
   await attemptCalendarWrite(host, type, booking);
   return booking;
+}
+
+/** How long a repeated attempt waits for the first one to finish. */
+const ATTEMPT_WAIT_MS = 15_000;
+
+/**
+ * The booking this very attempt has already made, when the
+ * guest sends it again because the answer got lost. The first
+ * request may still be at it: until its calendar write has
+ * come to something the booking is pending without a reason,
+ * and nothing true can be said about the invite.
+ */
+export async function bookingOfAttempt(
+  host: MeetHostDoc,
+  input: BookingInput,
+): Promise<HydratedDocument<MeetBookingDoc> | null> {
+  const minutes = parseTimeLabel(input.time);
+  if (!input.attempt || minutes === null) return null;
+  const until = Date.now() + ATTEMPT_WAIT_MS;
+  for (;;) {
+    const booking = await MeetBooking.findOne({
+      hostId: host._id,
+      start: new Date(zonedTimeToUtcMs(input.date, minutes, host.timeZone)),
+      attempt: input.attempt,
+      status: { $in: SLOT_HOLDING_STATUSES },
+    });
+    const settled = booking?.status !== 'pending_calendar' || booking.calendarError;
+    if (!booking || settled || Date.now() > until) return booking;
+    await sleep(250);
+  }
 }
 
 /** Total calendar write attempts the automatic sweep will make

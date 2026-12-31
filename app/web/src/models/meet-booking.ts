@@ -134,6 +134,8 @@ export interface MeetBookingDoc {
   lastCalendarAttemptAt?: Date;
   /** Random token written by the atomic slot claim; see lib/bookings.ts. */
   claimToken?: string;
+  /** The guest's page's name for the attempt that made the booking; see bookingOfAttempt. */
+  attempt?: string;
   /**
    * Video room fields (Epic 1), stamped at booking time by
    * lib/rooms.ts. The room belongs to the booking, one room per
@@ -274,6 +276,7 @@ const meetBookingSchema = new Schema<MeetBookingDoc>(
     calendarAttempts: { type: Number, default: 0 },
     lastCalendarAttemptAt: Date,
     claimToken: String,
+    attempt: String,
     roomId: { type: String, index: true },
     roomUrl: String,
     guestJoinToken: String,

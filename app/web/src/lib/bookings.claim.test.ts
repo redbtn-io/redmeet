@@ -10,6 +10,8 @@
  * The seeded host has NO connected calendar, so bookings land in
  * pending_calendar and no gateway call is ever made.
  */
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { weekdayAhead } from '../../test/weekday';
@@ -90,6 +92,26 @@ describe.skipIf(!TEST_URI)('atomic slot claim', () => {
     );
     const count = await MeetBooking.countDocuments({ hostId: host._id });
     expect(count).toBe(1);
+  }, 30000);
+
+  it('finds the booking of an attempt that is sent again, and only for that attempt', async () => {
+    const day = weekdayAhead(18);
+    const { slots } = await bookings.availabilityFor(host, type, day);
+    const first = { ...input('Guest Again'), date: day, time: slots[0]!.label, attempt: randomUUID() };
+    const booking = await bookings.createBooking(host, type, first);
+    await expect(bookings.createBooking(host, type, first)).rejects.toBeInstanceOf(
+      bookings.BookingConflictError,
+    );
+    expect(String((await bookings.bookingOfAttempt(host, first))?._id)).toBe(String(booking._id));
+    for (const other of [
+      { ...first, attempt: randomUUID() },
+      { ...first, attempt: undefined },
+      { ...first, time: slots[4]!.label },
+    ]) {
+      expect(await bookings.bookingOfAttempt(host, other)).toBeNull();
+    }
+    await bookings.cancelBooking(host, booking);
+    expect(await bookings.bookingOfAttempt(host, first)).toBeNull();
   }, 30000);
 
   it('holds the slot for a calendar_failed booking', async () => {

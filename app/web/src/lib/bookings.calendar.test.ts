@@ -31,6 +31,8 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
 
   let server: Server;
   let insertFails = false;
+  /** An insert is answered once this is. */
+  let insertWaits: Promise<unknown> = Promise.resolve();
   let insertCount = 0;
   const insertArgs: Array<Record<string, unknown>> = [];
   const deletedEvents: Array<{ connectionId: string; calendarId: string; eventId: string }> = [];
@@ -39,7 +41,7 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
     server = createServer((req, res) => {
       let body = '';
       req.on('data', (chunk) => (body += chunk));
-      req.on('end', () => {
+      req.on('end', async () => {
         let msg: { id?: number; method?: string; params?: { name?: string; arguments?: Record<string, string> } };
         try {
           msg = JSON.parse(body);
@@ -77,6 +79,7 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
           if (tool === 'gcal_events_insert') {
             insertCount += 1;
             insertArgs.push((msg.params?.arguments ?? {}) as Record<string, unknown>);
+            await insertWaits;
             if (insertFails) return reply({ message: 'stub insert failure' }, true);
             return reply({ id: `evt-${insertCount}` });
           }
@@ -238,6 +241,44 @@ describe.skipIf(!TEST_URI)('calendar write, retry, reconcile, cancel', () => {
     const plainArgs = insertArgs[insertArgs.length - 1]!;
     expect(String(plainArgs.description)).not.toContain('will be recorded');
   }, 30000);
+
+  describe('a booking that is sent again because its answer got lost', () => {
+    const book = async (input: object) => {
+      const { POST } = await import('@/app/api/public/[user]/[meeting]/book/route');
+      const res = await POST(
+        new Request('https://meet.redbtn.io/x', { method: 'POST', body: JSON.stringify(input) }),
+        { params: Promise.resolve({ user: host.slug, meeting: type.slug }) },
+      );
+      const body = (await res.json()) as { booking?: { id: string; status: string }; code?: string };
+      return { status: res.status, ...body };
+    };
+
+    it('gets the true answer, also while the first is still at it', async () => {
+      const input = { ...inputFor(await firstFreeLabel(), 'Guest Again'), attempt: 'an-attempt-of-guest-again' };
+      const before = insertCount;
+      let written = () => {};
+      insertWaits = new Promise<void>((go) => (written = go));
+      const first = book(input);
+      while (insertCount === before) await new Promise((r) => setTimeout(r, 10));
+      const second = book(input);
+      await new Promise((r) => setTimeout(r, 400));
+      written();
+      const answers = await Promise.all([first, second]);
+      expect(answers.map((a) => [a.status, a.booking?.status])).toEqual([[201, 'confirmed'], [201, 'confirmed']]);
+      expect(answers[1]!.booking!.id).toBe(answers[0]!.booking!.id);
+      expect((await book(input)).booking!.id).toBe(answers[0]!.booking!.id);
+      expect(insertCount - before).toBe(1);
+    });
+
+    it('is refused when the time is somebody else\'s', async () => {
+      const input = inputFor(await firstFreeLabel(), 'Guest First');
+      expect((await book({ ...input, attempt: 'an-attempt-of-guest-first' })).status).toBe(201);
+      const other = { ...input, name: 'Guest Other', attempt: 'an-attempt-of-guest-other' };
+      expect(await book(other)).toMatchObject({ status: 409, code: 'slot_unavailable' });
+      expect(await book({ ...other, attempt: undefined })).toMatchObject({ status: 409 });
+      expect((await book({ ...other, attempt: 'short' })).status).toBe(400);
+    });
+  });
 
   it('holds the slot on failure and lands the invite on manual retry', async () => {
     insertFails = true;
