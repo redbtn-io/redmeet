@@ -285,6 +285,28 @@ describe.skipIf(!ready)('leaving while connecting', () => {
     await page.context().close();
   });
 
+  it.each(['audio', 'video'])('from the room, while the %s is taken up again after a lost connection', async (kind) => {
+    const { page, room } = await lobby();
+    const scene = { stage, page };
+    await previewOn(page);
+    await page.getByTestId('join-button').click();
+    await page.getByTestId('meeting-room').waitFor();
+    await until('both devices in the room', async () => [...(await stage.inRoom(room)).values()].join() === '2');
+    const [identity] = [...(await stage.inRoom(room)).keys()];
+    // The server has forgotten this person, so all of it is made anew.
+    stage.media.cut();
+    await page.getByTestId('reconnecting-banner').waitFor();
+    await stage.liveKit.removeParticipant(room, identity!).catch(() => undefined);
+    await holdDevice(kind)(scene);
+    stage.media.release();
+    await deviceAsked(scene);
+    await page.getByTestId('leave-button').click();
+    await page.getByTestId('join-left').waitFor();
+    await letDevicesGo(scene);
+    await expectGone(page, room);
+    await page.context().close();
+  });
+
   it('shares a screen, when nobody leaves', async () => {
     const { page, room } = await lobby();
     await page.getByTestId('join-button').click();

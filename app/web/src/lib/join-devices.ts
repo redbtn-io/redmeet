@@ -37,6 +37,7 @@ export interface DeviceFailure {
 export interface DeviceTrack<Processor> {
   stop(): unknown;
   setProcessor(processor: Processor): Promise<unknown>;
+  on(event: 'restarted', heard: () => void): unknown;
 }
 
 /** The same of its LocalParticipant. */
@@ -52,15 +53,17 @@ export interface DeviceTarget<Track, Processor> {
  *
  * Turning one on waits for the person (the browser asks),
  * for the blur to load, and for the server, each for any
- * length of time. LiveKit turns a device off with the room
- * only once it is published, so somebody who leaves before
- * that would leave with their camera on. Here a device is
- * known from the moment the browser hands it out: `close`
- * turns it off, and whatever is handed out later goes off
- * as it comes.
+ * length of time. LiveKit turns off with the room only what
+ * is published at that moment, which a device is not before
+ * the server has it, nor while a lost connection is made
+ * anew. Somebody who leaves then would leave with their
+ * camera on. Here a device is known from the moment the
+ * browser hands it out until the stay is over: `close` turns
+ * it off, and whatever is handed out later goes off as it
+ * comes.
  */
 export class MeetingDevices<Track, Processor> {
-  private readonly inHand = new Set<DeviceTrack<Processor>>();
+  private readonly tracks = new Set<DeviceTrack<Processor>>();
   private readonly underWay = new Map<JoinDevice | 'screen', Promise<void>>();
   private closed = false;
 
@@ -81,7 +84,7 @@ export class MeetingDevices<Track, Processor> {
 
   close(): void {
     this.closed = true;
-    for (const track of this.inHand) track.stop();
+    for (const track of this.tracks) track.stop();
   }
 
   private async start(device: JoinDevice | 'screen', processor?: Processor): Promise<void> {
@@ -95,7 +98,12 @@ export class MeetingDevices<Track, Processor> {
       throw error;
     });
     for (const track of tracks) {
-      this.inHand.add(track);
+      this.tracks.add(track);
+      // A track gets its device anew when the connection is made
+      // anew, or the camera comes back on.
+      track.on('restarted', () => {
+        if (this.closed) track.stop();
+      });
       let published = false;
       try {
         if (processor && !this.closed) await track.setProcessor(processor);
@@ -106,7 +114,7 @@ export class MeetingDevices<Track, Processor> {
       } catch (error) {
         if (!this.closed) throw error;
       } finally {
-        this.inHand.delete(track);
+        if (!published) this.tracks.delete(track);
         if (!published || this.closed) track.stop();
       }
     }

@@ -163,7 +163,18 @@ describe('errorNameOf', () => {
 describe('the devices of one stay in a meeting', () => {
   /** A LiveKit where every wait lasts until the test ends it. */
   function setup() {
-    const track = { on: true, stop: () => void (track.on = false), setProcessor: vi.fn() };
+    let restarted = () => {};
+    const track = {
+      live: true,
+      stop: () => void (track.live = false),
+      setProcessor: vi.fn(),
+      on: (_event: 'restarted', heard: () => void) => void (restarted = heard),
+      /** What LiveKit does with a published track when the connection is made anew. */
+      restart: () => {
+        track.live = true;
+        restarted();
+      },
+    };
     const waits: Record<string, { done: (value?: unknown) => void; fail: (e: Error) => void }> = {};
     const wait = (name: string) =>
       new Promise<unknown>((done, fail) => void (waits[name] = { done, fail }));
@@ -197,7 +208,22 @@ describe('the devices of one stay in a meeting', () => {
     waits.server!.done();
     await on;
     expect(target.createTracks).toHaveBeenCalledWith({ video: true });
-    expect(track.on).toBe(true);
+    expect(track.live).toBe(true);
+    track.restart();
+    expect(track.live).toBe(true);
+  });
+
+  it('turns a published device off at the end, and again when it is restarted after that', async () => {
+    const { track, waits, devices, settle } = setup();
+    const on = devices.turnOn('mic');
+    waits.browser!.done();
+    await settle();
+    waits.server!.done();
+    await on;
+    devices.close();
+    expect(track.live).toBe(false);
+    track.restart();
+    expect(track.live).toBe(false);
   });
 
   it.each(['mic', 'screen'] as const)('turns off a %s that the browser hands out after the end', async (device) => {
@@ -206,7 +232,7 @@ describe('the devices of one stay in a meeting', () => {
     devices.close();
     waits.browser!.done();
     await on;
-    expect(track.on).toBe(false);
+    expect(track.live).toBe(false);
     expect(target.publishTrack).not.toHaveBeenCalled();
   });
 
@@ -219,12 +245,12 @@ describe('the devices of one stay in a meeting', () => {
       waits.blur!.done();
       await settle();
     }
-    expect(track.on).toBe(true);
+    expect(track.live).toBe(true);
     devices.close();
-    expect(track.on).toBe(false);
+    expect(track.live).toBe(false);
     waits[step]!.done();
     await on;
-    expect(track.on).toBe(false);
+    expect(track.live).toBe(false);
     expect(target.publishTrack).toHaveBeenCalledTimes(step === 'server' ? 1 : 0);
   });
 
@@ -239,7 +265,7 @@ describe('the devices of one stay in a meeting', () => {
     }
     waits[step]!.fail(new Error('no'));
     await expect(on).rejects.toThrow('no');
-    expect(track.on).toBe(false);
+    expect(track.live).toBe(false);
   });
 
   it('keeps quiet about a failure after the end, and starts nothing more', async () => {
