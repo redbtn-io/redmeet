@@ -680,7 +680,7 @@ function CalendarCard({
         if (!live) return;
         const sel: SelectionEntry[] = data.selection ?? host.calendarSelection ?? [];
         // An account that cannot be read lists nothing. What is ticked
-        // there still blocks slots, and stays until it is unticked.
+        // there still blocks slots, and stays as it is until it can be read.
         setGroups(
           ((data.accounts ?? []) as AccountGroup[]).map((group) =>
             group.error
@@ -833,7 +833,14 @@ function CalendarCard({
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setHost(data.host);
-        onSaved('Calendar settings saved.');
+        const keys = (list: SelectionEntry[]) =>
+          list.map((en) => pairKey(en.connectionId, en.calendarId)).sort();
+        const saved = keys(data.host.calendarSelection);
+        if (saved.join() === keys(entries).join()) return onSaved('Calendar settings saved.');
+        const wt = data.host.calendarWriteTarget;
+        setSelected(saved);
+        setWriteKey(pairKey(wt.connectionId, wt.calendarId));
+        setFlowError('Saved. One of your accounts cannot be read right now, so nothing has changed there.');
       } else {
         setFlowError(data.error ?? 'Could not save calendar settings.');
       }
@@ -845,10 +852,11 @@ function CalendarCard({
   function openCreate() {
     setFlowError(null);
     const writeConn = writeKey.split('|')[0];
+    const readable = groups?.filter((g) => !g.error);
     const fallback =
-      groups?.find((g) => g.connectionId === writeConn) ??
-      groups?.find((g) => g.isDefault) ??
-      groups?.[0];
+      readable?.find((g) => g.connectionId === writeConn) ??
+      readable?.find((g) => g.isDefault) ??
+      readable?.[0];
     setNewCalAccount(fallback?.connectionId ?? '');
     setCreating(true);
   }
@@ -965,7 +973,9 @@ function CalendarCard({
                     {group.error ? (
                       <p className="mb-1.5 text-xs text-text-secondary">
                         {group.error}
-                        {group.calendars.length ? '. What you ticked here before still counts:' : ''}
+                        {group.calendars.length
+                          ? '. What you ticked here before still counts, and can be changed once the list is back:'
+                          : ''}
                       </p>
                     ) : group.calendars.length === 0 ? (
                       <p className="text-xs text-text-secondary">No calendars on this account.</p>
@@ -978,6 +988,7 @@ function CalendarCard({
                             <label key={key} className="flex items-center gap-2 text-sm">
                               <input
                                 type="checkbox"
+                                disabled={!!group.error}
                                 checked={selected.includes(key)}
                                 onChange={(e) => togglePair(key, e.target.checked)}
                               />
@@ -1028,7 +1039,7 @@ function CalendarCard({
                   value={newCalAccount}
                   onChange={(e) => setNewCalAccount(e.target.value)}
                 >
-                  {(groups ?? []).map((g) => (
+                  {(groups ?? []).filter((g) => !g.error).map((g) => (
                     <option key={g.connectionId} value={g.connectionId}>
                       {g.email}
                       {g.isDefault ? ' (default)' : ''}

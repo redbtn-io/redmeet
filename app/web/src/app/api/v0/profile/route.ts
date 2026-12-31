@@ -30,8 +30,8 @@ export async function GET(request: Request): Promise<NextResponse> {
  * discipline as the connect flow, applied to selections: a caller can
  * narrow or widen their own selection, but can never point their host
  * at a connection or calendar that is not theirs. An account that is
- * still linked but cannot be read right now keeps what is stored for
- * it, which was proven when it was stored, and takes nothing new.
+ * still linked but cannot be read right now keeps exactly what is stored
+ * for it, which was proven when it was stored, whatever is sent.
  */
 async function applyCalendarSelection(
   host: MeetHostDoc & { save: () => Promise<unknown> },
@@ -66,20 +66,18 @@ async function applyCalendarSelection(
 
   const verified: MeetHostDoc['calendarSelection'] = [];
   const seen = new Set<string>();
-  const involved = [...new Set(selection.calendars.map((e) => e.connectionId))];
+  const stored = host.calendarSelection ?? [];
+  const involved = [
+    ...new Set([...selection.calendars, ...stored].map((e) => e.connectionId)),
+  ].filter((id) => accountById.has(id));
   for (const connectionId of involved) {
     let calendars: { id: string; summary: string }[];
     try {
       calendars = await listCalendars({ token, connectionId });
     } catch (error) {
       logger.warn('selection calendar list failed', { error: String(error) });
-      calendars = (host.calendarSelection ?? [])
-        .filter((e) => e.connectionId === connectionId)
-        .map((e) => ({ id: e.calendarId, summary: e.summary }));
-      const known = new Set(calendars.map((c) => c.id));
-      if (selection.calendars.some((e) => e.connectionId === connectionId && !known.has(e.calendarId))) {
-        return { error: 'Could not verify the calendars on one of your accounts. Try again.', status: 502 };
-      }
+      verified.push(...stored.filter((e) => e.connectionId === connectionId));
+      continue;
     }
     const byId = new Map(calendars.map((c) => [c.id, c]));
     for (const entry of selection.calendars.filter((e) => e.connectionId === connectionId)) {
@@ -99,10 +97,11 @@ async function applyCalendarSelection(
     }
   }
 
-  let writeTarget = selection.writeTarget;
   if (verified.length === 0) {
-    writeTarget = null;
-  } else if (
+    return { error: 'Could not verify the calendars on one of your accounts. Try again.', status: 502 };
+  }
+  let writeTarget = selection.writeTarget;
+  if (
     !writeTarget ||
     !verified.some(
       (e) => e.connectionId === writeTarget!.connectionId && e.calendarId === writeTarget!.calendarId,

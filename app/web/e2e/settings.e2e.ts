@@ -47,18 +47,19 @@ describe.skipIf(!ready)('settings', () => {
   }
 
   describe('an account whose calendars cannot be read', () => {
-    async function withBrokenHome() {
+    async function withHome(broken: boolean) {
       const { host, jwt } = await stage.host();
       await stage.connectCalendars(
         host,
         [
           { connectionId: 'c-work', email: WORK, calendars: ['Office', 'Team'] },
-          { connectionId: 'c-home', email: HOME, calendars: ['Family', 'Sport'], broken: true },
+          { connectionId: 'c-home', email: HOME, calendars: ['Family', 'Sport'], broken },
         ],
         [[0, 'Office'], [1, 'Family'], [1, 'Sport']],
       );
       const page = await settings(jwt);
-      await page.getByText('Calendar list unavailable for this account').waitFor();
+      await page.getByLabel('Sport').waitFor();
+      expect(await page.getByText('Calendar list unavailable for this account').count()).toBe(broken ? 1 : 0);
       return { host, page };
     }
     const save = async (page: Page) => {
@@ -67,18 +68,37 @@ describe.skipIf(!ready)('settings', () => {
     };
 
     it('keeps what was ticked there when another account is changed', async () => {
-      const { host, page } = await withBrokenHome();
+      const { host, page } = await withHome(true);
       await page.getByLabel('Team').check();
       await save(page);
       expect(await ticked(host)).toEqual(['c-home Family', 'c-home Sport', 'c-work Office', 'c-work Team']);
     });
 
-    it('shows what was ticked there, and takes away what the host unticks', async () => {
-      const { host, page } = await withBrokenHome();
-      expect(await page.getByLabel('Family').isChecked()).toBe(true);
+    it('shows what was ticked there, which can be changed once it is readable', async () => {
+      const { host, page } = await withHome(true);
+      for (const name of ['Family', 'Sport']) {
+        expect(await page.getByLabel(name).isChecked()).toBe(true);
+        expect(await page.getByLabel(name).isDisabled()).toBe(true);
+      }
+      await page.getByRole('button', { name: 'Create new calendar' }).click();
+      expect(await page.locator('#newCalAccount option').allTextContents()).toEqual([`${WORK} (default)`]);
+      stage.calendars.accounts[1]!.broken = false;
+      await page.reload();
       await page.getByLabel('Sport').uncheck();
       await save(page);
       expect(await ticked(host)).toEqual(['c-home Family', 'c-work Office']);
+    });
+
+    it('saves the rest, and says so, when it was readable until just now', async () => {
+      const { host, page } = await withHome(false);
+      await page.getByLabel('Team').check();
+      await page.getByLabel('Sport').uncheck();
+      stage.calendars.accounts[1]!.broken = true;
+      await page.getByRole('button', { name: 'Save calendar' }).click();
+      await page.getByText('One of your accounts cannot be read right now').waitFor();
+      expect(await page.getByLabel('Sport').isChecked()).toBe(true);
+      expect(await page.getByLabel('Team').isChecked()).toBe(true);
+      expect(await ticked(host)).toEqual(['c-home Family', 'c-home Sport', 'c-work Office', 'c-work Team']);
     });
   });
 

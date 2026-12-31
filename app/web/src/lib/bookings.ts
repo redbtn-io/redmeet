@@ -339,13 +339,15 @@ const ATTEMPT_WAIT_MS = 15_000;
 
 /**
  * The booking this very attempt has already made, when the
- * guest sends it again because the answer got lost. The first
- * request may still be at it: until its calendar write has
- * come to something the booking is pending without a reason,
- * and nothing true can be said about the invite.
+ * guest sends it again because the answer got lost: all of it
+ * is the same, or it is another booking. The first request may
+ * still be at it: until its calendar write has come to
+ * something the booking is pending without a reason, and
+ * nothing true can be said about the invite.
  */
 export async function bookingOfAttempt(
   host: MeetHostDoc,
+  type: MeetTypeDoc,
   input: BookingInput,
 ): Promise<HydratedDocument<MeetBookingDoc> | null> {
   const minutes = parseTimeLabel(input.time);
@@ -354,8 +356,13 @@ export async function bookingOfAttempt(
   for (;;) {
     const booking = await MeetBooking.findOne({
       hostId: host._id,
+      meetTypeId: type._id,
       start: new Date(zonedTimeToUtcMs(input.date, minutes, host.timeZone)),
       attempt: input.attempt,
+      guestName: input.name,
+      guestEmail: input.email,
+      guestPhone: input.phone ?? '',
+      comments: input.comments ?? '',
       status: { $in: SLOT_HOLDING_STATUSES },
     });
     const settled = booking?.status !== 'pending_calendar' || booking.calendarError;
