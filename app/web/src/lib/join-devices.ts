@@ -33,10 +33,79 @@ export interface DeviceFailure {
   errorName: string;
 }
 
-/** The slice of LiveKit's LocalParticipant the join uses. */
-export interface DeviceEnableTarget {
-  setMicrophoneEnabled(enabled: boolean): Promise<unknown>;
-  setCameraEnabled(enabled: boolean): Promise<unknown>;
+/** The slice of LiveKit's LocalTrack that turning a device on takes. */
+export interface DeviceTrack<Processor> {
+  stop(): unknown;
+  setProcessor(processor: Processor): Promise<unknown>;
+}
+
+/** The same of its LocalParticipant. */
+export interface DeviceTarget<Track, Processor> {
+  createTracks(wanted: { audio?: true; video?: true }): Promise<(Track & DeviceTrack<Processor>)[]>;
+  publishTrack(track: Track): Promise<unknown>;
+}
+
+/**
+ * The microphone and camera of one stay in a meeting.
+ *
+ * Turning one on waits for the person (the browser asks),
+ * for the blur to load, and for the server, each for any
+ * length of time. LiveKit turns a device off with the room
+ * only once it is published, so somebody who leaves before
+ * that would leave with their camera on. Here a device is
+ * known from the moment the browser hands it out: `close`
+ * turns it off, and whatever is handed out later goes off
+ * as it comes.
+ */
+export class MeetingDevices<Track, Processor> {
+  private readonly inHand = new Set<DeviceTrack<Processor>>();
+  private readonly underWay = new Map<JoinDevice, Promise<void>>();
+  private closed = false;
+
+  constructor(private readonly target: DeviceTarget<Track, Processor>) {}
+
+  /**
+   * Capture a device and publish it, with the processor on it
+   * from the first frame. Throws when that fails, and then the
+   * device is off. Closed meanwhile is not a failure.
+   */
+  turnOn(device: JoinDevice, processor?: Processor): Promise<void> {
+    const before = this.underWay.get(device);
+    if (before) return before;
+    const now = this.start(device, processor).finally(() => this.underWay.delete(device));
+    this.underWay.set(device, now);
+    return now;
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const track of this.inHand) track.stop();
+  }
+
+  private async start(device: JoinDevice, processor?: Processor): Promise<void> {
+    if (this.closed) return;
+    const wanted = device === 'mic' ? { audio: true as const } : { video: true as const };
+    const tracks = await this.target.createTracks(wanted).catch((error: unknown) => {
+      if (this.closed) return [];
+      throw error;
+    });
+    for (const track of tracks) {
+      this.inHand.add(track);
+      let published = false;
+      try {
+        if (processor && !this.closed) await track.setProcessor(processor);
+        if (!this.closed) {
+          await this.target.publishTrack(track);
+          published = true;
+        }
+      } catch (error) {
+        if (!this.closed) throw error;
+      } finally {
+        this.inHand.delete(track);
+        if (!published || this.closed) track.stop();
+      }
+    }
+  }
 }
 
 const SAFE_ERROR_NAME = /^[A-Za-z][A-Za-z0-9]*$/;
@@ -57,12 +126,11 @@ export function errorNameOf(error: unknown): string {
  * the device came on, or the failure to report and show.
  */
 export async function enableJoinDevice(
-  target: DeviceEnableTarget,
+  devices: Pick<MeetingDevices<never, never>, 'turnOn'>,
   device: JoinDevice,
 ): Promise<DeviceFailure | null> {
   try {
-    if (device === 'mic') await target.setMicrophoneEnabled(true);
-    else await target.setCameraEnabled(true);
+    await devices.turnOn(device);
     return null;
   } catch (error) {
     return { device, errorName: errorNameOf(error) };

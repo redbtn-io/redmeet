@@ -1,0 +1,276 @@
+/**
+ * Leaving while the page says "Connecting" (a click on the logo is enough:
+ * it takes the lobby away and leaves the page's scripts running). Whatever
+ * the join was waiting for at that moment comes afterwards, and must not
+ * put the person into the meeting, or leave a camera or microphone on.
+ */
+import type { Page, Route } from 'playwright-core';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { ready } from './settings';
+import { devicesOn, pause, Stage, until } from './stage';
+
+/** How long to watch after everything the join waited for has come. */
+const WATCH_MS = 5000;
+
+interface Scene {
+  stage: Stage;
+  page: Page;
+}
+
+interface Step {
+  name: string;
+  /** Before the Join button is pressed. */
+  prepare: (scene: Scene) => Promise<unknown> | unknown;
+  /** Resolves once the join waits at this step. */
+  reached: (scene: Scene) => Promise<unknown>;
+  /** Lets go of what it waited for. */
+  release: (scene: Scene) => Promise<unknown> | unknown;
+  blur?: boolean;
+}
+
+const held: Route[] = [];
+const holdRequests = (pattern: RegExp) => (scene: Scene) =>
+  scene.page.route(pattern, (route) => void held.push(route));
+const letRequestsGo = async (scene: Scene) => {
+  await scene.page.unrouteAll();
+  await Promise.all(held.splice(0).map((route) => route.continue().catch(() => undefined)));
+};
+const holdDevice = (kind: string) => (scene: Scene) =>
+  scene.page.evaluate((k) => void (window.devices.hold = k), kind);
+const deviceAsked = (scene: Scene) =>
+  until('a request for a device', () => scene.page.evaluate(() => window.devices.waiting > 0));
+const letDevicesGo = (scene: Scene) => scene.page.evaluate(() => window.devices.release());
+
+/** Published, as far as the page can tell only once the server has answered. */
+const publishing = (kind: string): Omit<Step, 'name'> => ({
+  prepare: holdDevice(kind),
+  reached: async (scene) => {
+    await deviceAsked(scene);
+    scene.stage.media.mute();
+    await letDevicesGo(scene);
+    await pause(500);
+  },
+  release: ({ stage }) => stage.media.release(),
+});
+
+const STEPS: Step[] = [
+  {
+    name: 'the ticket is on its way',
+    prepare: holdRequests(/\/room-token/),
+    reached: () => until('a request for a ticket', () => held.length > 0),
+    release: letRequestsGo,
+  },
+  {
+    name: 'the media server has not answered',
+    prepare: ({ stage }) => stage.media.hold(),
+    reached: ({ stage }) => until('a call to the media server', () => stage.media.held > 0),
+    release: ({ stage }) => stage.media.release(),
+  },
+  {
+    name: 'the media connection is being made',
+    prepare: ({ page }) =>
+      page.evaluate(() => {
+        type Set = (this: RTCPeerConnection, to: RTCSessionDescriptionInit) => Promise<void>;
+        const set = RTCPeerConnection.prototype.setRemoteDescription as Set;
+        const answers: (() => void)[] = [];
+        Object.assign(window, { answers });
+        RTCPeerConnection.prototype.setRemoteDescription = async function wait(
+          this: RTCPeerConnection,
+          to: RTCSessionDescriptionInit,
+        ) {
+          await new Promise<void>((go) => answers.push(go));
+          return set.call(this, to);
+        };
+      }),
+    reached: ({ page }) =>
+      until('an answer from the media server', () =>
+        page.evaluate(() => (window as unknown as { answers: unknown[] }).answers.length > 0),
+      ),
+    release: ({ page }) =>
+      page.evaluate(() =>
+        (window as unknown as { answers: (() => void)[] }).answers.forEach((go) => go()),
+      ),
+  },
+  {
+    name: 'the browser asks for the microphone',
+    prepare: holdDevice('audio'),
+    reached: deviceAsked,
+    release: letDevicesGo,
+  },
+  { name: 'the microphone is being published', ...publishing('audio') },
+  {
+    name: 'the browser asks for the camera',
+    prepare: holdDevice('video'),
+    reached: deviceAsked,
+    release: letDevicesGo,
+  },
+  { name: 'the camera is being published', ...publishing('video') },
+  {
+    name: 'the browser asks for the camera that will be blurred',
+    blur: true,
+    prepare: holdDevice('video'),
+    reached: deviceAsked,
+    release: letDevicesGo,
+  },
+  {
+    name: 'the blur is loading',
+    blur: true,
+    prepare: async (scene) => {
+      // The preview has its own, and what it shows then is no camera track.
+      await until('a blurred preview', () =>
+        scene.page.getByTestId('preview-video').evaluate((video: HTMLVideoElement) => {
+          const [shown] = (video.srcObject as MediaStream | null)?.getVideoTracks() ?? [];
+          return !!shown && !window.devices.given.includes(shown);
+        }),
+      );
+      await holdRequests(/\/mediapipe\//)(scene);
+    },
+    reached: () => until('a request for the blur', () => held.length > 0),
+    release: letRequestsGo,
+  },
+];
+
+describe.skipIf(!ready)('leaving while connecting', () => {
+  let stage: Stage;
+  let host: Awaited<ReturnType<Stage['host']>>['host'];
+
+  beforeAll(async () => {
+    stage = await Stage.open();
+    ({ host } = await stage.host());
+    await stage.warm('/');
+  });
+
+  afterAll(async () => {
+    await stage?.close();
+  });
+
+  /** A guest in the lobby of a meeting of their own, camera and microphone on. */
+  async function lobby(blur = false) {
+    const { room, guestLink } = await stage.meeting(host);
+    const context = await stage.context();
+    if (blur) await context.addInitScript(() => localStorage.setItem('redmeet.blur.v1', '1'));
+    const page = await context.newPage();
+    const reports: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().endsWith('/join-events')) {
+        const { kind, failureType } = request.postDataJSON() as Record<string, string>;
+        reports.push(failureType ?? kind!);
+      }
+    });
+    await page.goto(guestLink);
+    await page.getByTestId('name-input').fill('Guest');
+    return { page, room, reports };
+  }
+
+  const previewOn = (page: Page) =>
+    until('the preview', async () => new Set(await devicesOn(page)).size === 2);
+
+  /** Off this page the way a person goes: without the browser loading a new one. */
+  async function leave(page: Page) {
+    await page.evaluate(() => Object.assign(window, { samePage: true }));
+    await page.locator('header a[href="/"]').click();
+    await page.waitForURL(`${stage.url}/`);
+    expect(await page.evaluate(() => 'samePage' in window)).toBe(true);
+  }
+
+  /**
+   * The devices go off with the click, the server hears of it a moment
+   * later, and neither changes again when the rest arrives.
+   */
+  async function expectGone(page: Page, room: string) {
+    const start = Date.now();
+    const late: Record<string, number> = {};
+    for (let ms = 0; ms < WATCH_MS; ms = Date.now() - start) {
+      for (const kind of await devicesOn(page)) if (ms > 300) late[`${kind} on`] = ms;
+      for (const [, tracks] of await stage.inRoom(room)) {
+        if (ms > 1500) late[`in the meeting, ${tracks} published`] = ms;
+      }
+      await pause(50);
+    }
+    expect(late).toEqual({});
+  }
+
+  it('joins, when nobody leaves', async () => {
+    const { page, room, reports } = await lobby();
+    await previewOn(page);
+    await page.getByTestId('join-button').click();
+    await page.getByTestId('meeting-room').waitFor();
+    await until('both devices in the room', async () => [...(await stage.inRoom(room)).values()].join() === '2');
+    expect(reports).toEqual(['joined']);
+    await page.getByTestId('leave-button').click();
+    await page.getByTestId('join-left').waitFor();
+    await until('an empty room', async () => (await stage.inRoom(room)).size === 0);
+    expect(await devicesOn(page)).toEqual([]);
+    await page.context().close();
+  });
+
+  it.each(STEPS)('while $name', async (step) => {
+    const { page, room, reports } = await lobby(step.blur);
+    const scene = { stage, page };
+    try {
+      await previewOn(page);
+      await step.prepare(scene);
+      await page.getByTestId('join-button').click();
+      await step.reached(scene);
+      await page.getByTestId('room-connecting').waitFor();
+      await leave(page);
+      await step.release(scene);
+      await expectGone(page, room);
+      expect(reports).toEqual([]);
+    } finally {
+      stage.media.release();
+      await page.context().close();
+    }
+  });
+
+  it('while the lobby still waits for the camera and microphone', async () => {
+    const { page, room } = await lobby();
+    const scene = { stage, page };
+    await previewOn(page);
+    await holdDevice('audio')(scene);
+    await page.getByTestId('camera-toggle').click();
+    await deviceAsked(scene);
+    await holdRequests(/\/room-token/)(scene);
+    await page.getByTestId('join-button').click();
+    await until('a request for a ticket', () => held.length > 0);
+    await letDevicesGo(scene);
+    await pause(300);
+    expect(await devicesOn(page)).toEqual([]);
+    await leave(page);
+    await letRequestsGo(scene);
+    await expectGone(page, room);
+    await page.context().close();
+  });
+
+  it('keeps no device on that the lobby has asked for again meanwhile', async () => {
+    const { page } = await lobby();
+    const scene = { stage, page };
+    await previewOn(page);
+    await holdDevice('audio')(scene);
+    await page.getByTestId('camera-toggle').click();
+    await deviceAsked(scene);
+    await page.getByTestId('mic-toggle').click();
+    await letDevicesGo(scene);
+    await pause(300);
+    expect(await devicesOn(page)).toEqual([]);
+    await page.context().close();
+  });
+
+  it('from the room, while the browser asks for a device', async () => {
+    const { page, room } = await lobby();
+    const scene = { stage, page };
+    await previewOn(page);
+    await page.getByTestId('camera-toggle').click();
+    await page.getByTestId('join-button').click();
+    await page.getByTestId('meeting-room').waitFor();
+    await holdDevice('video')(scene);
+    await page.getByTestId('room-camera-toggle').click();
+    await deviceAsked(scene);
+    await page.getByTestId('leave-button').click();
+    await page.getByTestId('join-left').waitFor();
+    await letDevicesGo(scene);
+    await expectGone(page, room);
+    await page.context().close();
+  });
+});

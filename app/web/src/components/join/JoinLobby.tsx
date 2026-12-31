@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LocalVideoTrack, Room, RoomEvent } from 'livekit-client';
+import { LocalVideoTrack, Room, RoomEvent, type LocalTrack } from 'livekit-client';
 import { ChevronDown, Mic, MicOff, Sparkles, Video, VideoOff } from 'lucide-react';
 
 import {
@@ -21,6 +21,7 @@ import {
   enableJoinDevice,
   errorNameOf,
   failureTypeForUncodedThrow,
+  MeetingDevices,
   type DeviceFailure,
   type JoinPhase,
 } from '@/lib/join-devices';
@@ -121,6 +122,7 @@ export interface JoinLobbyProps {
 type Screen = 'lobby' | 'connecting' | 'inroom' | 'left' | 'gone' | 'failed' | 'removed';
 type PreviewState = 'starting' | 'ready' | 'denied' | 'unavailable';
 type Admission = 'none' | 'waiting' | 'admitted' | 'denied';
+type BlurProcessor = Awaited<ReturnType<typeof createBlurProcessor>>;
 
 interface JoinInfo {
   phase?: string;
@@ -198,7 +200,14 @@ export function JoinLobby(props: JoinLobbyProps) {
   const previewTrackRef = useRef<LocalVideoTrack | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const levelAudioRef = useRef<{ ctx: AudioContext; raf: number } | null>(null);
+  // Counts the requests for a preview. An answer to an older
+  // one than the last is for nobody.
+  const previewRunRef = useRef(0);
   const roomRef = useRef<Room | null>(null);
+  const devicesRef = useRef<MeetingDevices<LocalTrack, BlurProcessor> | null>(null);
+  // Counts the joins, and moves on when one is over: what a
+  // join waited for can come long after the person has left.
+  const joinRunRef = useRef(0);
   const intentionalLeaveRef = useRef(false);
   const joinedReportedRef = useRef(false);
   const blockedReportedRef = useRef(false);
@@ -249,6 +258,7 @@ export function JoinLobby(props: JoinLobbyProps) {
   }, []);
 
   const stopPreview = useCallback(() => {
+    previewRunRef.current += 1;
     stopLevelMeter();
     const previewTrack = previewTrackRef.current;
     previewTrackRef.current = null;
@@ -299,8 +309,21 @@ export function JoinLobby(props: JoinLobbyProps) {
     }
   }, []);
 
+  /**
+   * Out of the meeting at once, from any step of the join and
+   * from the room itself. The caller has the words for it.
+   */
+  const quitRoom = useCallback(() => {
+    joinRunRef.current += 1;
+    devicesRef.current?.close();
+    devicesRef.current = null;
+    void roomRef.current?.disconnect().catch(() => undefined);
+    roomRef.current = null;
+  }, []);
+
   const acquirePreview = useCallback(async () => {
     stopPreview();
+    const run = previewRunRef.current;
     if (!camOn && !micOn) {
       setPreviewState('ready');
       return;
@@ -311,6 +334,10 @@ export function JoinLobby(props: JoinLobbyProps) {
         video: camOn ? (camId ? { deviceId: { exact: camId } } : true) : false,
         audio: micOn ? (micId ? { deviceId: { exact: micId } } : true) : false,
       });
+      if (previewRunRef.current !== run) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       previewStreamRef.current = stream;
       const videoTrack = stream.getVideoTracks()[0];
       if (videoTrack && previewVideoRef.current) {
@@ -322,8 +349,9 @@ export function JoinLobby(props: JoinLobbyProps) {
       }
       startLevelMeter(stream);
       await refreshDevices();
-      setPreviewState('ready');
+      if (previewRunRef.current === run) setPreviewState('ready');
     } catch (error) {
+      if (previewRunRef.current !== run) return;
       const name = (error as { name?: string })?.name ?? '';
       setPreviewState(name === 'NotFoundError' || name === 'OverconstrainedError' ? 'unavailable' : 'denied');
       // The browser blocked the preview, or there is no
@@ -415,10 +443,9 @@ export function JoinLobby(props: JoinLobbyProps) {
   useEffect(() => {
     return () => {
       stopPreview();
-      void roomRef.current?.disconnect().catch(() => undefined);
-      roomRef.current = null;
+      quitRoom();
     };
-  }, [stopPreview]);
+  }, [stopPreview, quitRoom]);
 
   /**
    * The lobby's one read of the booking (Epic 2's join-info,
@@ -601,8 +628,14 @@ export function JoinLobby(props: JoinLobbyProps) {
     // it is the media server, after it, it is not (the Nov
     // 20, 2026 fix, see lib/join-devices).
     let phase: JoinPhase = 'mint';
+    const run = ++joinRunRef.current;
+    // Asked after every wait: the person may have left, or the
+    // host may have ended it, and whoever did that has already
+    // put this right on the screen and closed the room.
+    const over = () => joinRunRef.current !== run;
     try {
       const minted = await mintToken();
+      if (over()) return;
       stopPreview();
       const room = new Room({
         videoCaptureDefaults: camId ? { deviceId: camId } : undefined,
@@ -611,6 +644,8 @@ export function JoinLobby(props: JoinLobbyProps) {
         dynacast: true,
       });
       roomRef.current = room;
+      const devices = new MeetingDevices<LocalTrack, BlurProcessor>(room.localParticipant);
+      devicesRef.current = devices;
       // The room component owns every in room event. The one
       // event owned here is the final disconnect: LiveKit
       // reconnects on its own through transient drops, so a
@@ -628,7 +663,7 @@ export function JoinLobby(props: JoinLobbyProps) {
       room.on(RoomEvent.Disconnected, () => {
         if (phase === 'connect') return;
         if (roomRef.current !== room) return;
-        roomRef.current = null;
+        quitRoom();
         if (intentionalLeaveRef.current) return;
         if (screenRef.current !== 'inroom' && screenRef.current !== 'connecting') return;
         if (mode === 'guest') {
@@ -681,6 +716,7 @@ export function JoinLobby(props: JoinLobbyProps) {
           // the system default keeps working.
         }
       }
+      if (over()) return;
       // Connected: the join has happened, and nothing from
       // here on may tear it down (the Nov 20, 2026 lesson: a
       // guest whose mic would not turn on was disconnected
@@ -692,7 +728,8 @@ export function JoinLobby(props: JoinLobbyProps) {
       // with that device off.
       const deviceFailures: DeviceFailure[] = [];
       if (useMic) {
-        const failure = await enableJoinDevice(room.localParticipant, 'mic');
+        const failure = await enableJoinDevice(devices, 'mic');
+        if (over()) return;
         if (failure) {
           deviceFailures.push(failure);
           reportClientEvent('failure', 'device_enable_failed', deviceFailureDetail(failure));
@@ -706,19 +743,20 @@ export function JoinLobby(props: JoinLobbyProps) {
         // not an unblurred room, if the processor cannot start.
         try {
           const processor = await createBlurProcessor();
-          await room.localParticipant.setCameraEnabled(true, { processor });
+          await devices.turnOn('camera', processor);
         } catch {
-          await room.localParticipant.setCameraEnabled(false).catch(() => undefined);
+          if (over()) return;
           saveBlurPreference(false);
           blurFailed = true;
         }
       } else if (useCam) {
-        const failure = await enableJoinDevice(room.localParticipant, 'camera');
+        const failure = await enableJoinDevice(devices, 'camera');
         if (failure) {
           deviceFailures.push(failure);
           reportClientEvent('failure', 'device_enable_failed', deviceFailureDetail(failure));
         }
       }
+      if (over()) return;
       const notices: string[] = [];
       const deviceNotice = deviceFailureNotice(deviceFailures);
       if (deviceNotice) notices.push(deviceNotice);
@@ -732,6 +770,7 @@ export function JoinLobby(props: JoinLobbyProps) {
       setScreen('inroom');
       reportJoinedOnce();
     } catch (error) {
+      if (over()) return;
       const code = (error as { code?: string })?.code ?? '';
       if (!code && failureTypeForUncodedThrow(phase) === 'post_connect_failed') {
         // Connected, then something in the setup threw that
@@ -748,8 +787,7 @@ export function JoinLobby(props: JoinLobbyProps) {
         reportJoinedOnce();
         return;
       }
-      void roomRef.current?.disconnect().catch(() => undefined);
-      roomRef.current = null;
+      quitRoom();
       if (code === 'room_full') {
         // Epic 5, story 5.1.3: every seat is taken. Its own
         // screen, because the next step (wait for a seat, or
@@ -815,12 +853,11 @@ export function JoinLobby(props: JoinLobbyProps) {
     }
   }
 
-  async function leave() {
+  function leave() {
     intentionalLeaveRef.current = true;
     reportClientEvent('left');
     joinedReportedRef.current = false;
-    await roomRef.current?.disconnect().catch(() => undefined);
-    roomRef.current = null;
+    quitRoom();
     setScreen('left');
   }
 
@@ -938,11 +975,12 @@ export function JoinLobby(props: JoinLobbyProps) {
     );
   }
 
-  if (screen === 'inroom' && roomRef.current) {
+  if (screen === 'inroom' && roomRef.current && devicesRef.current) {
     return (
       <MeetingRoom
         key={roomNonce}
         room={roomRef.current}
+        devices={devicesRef.current}
         bookingId={bookingId}
         isHost={mode === 'host'}
         guestToken={guestToken}
@@ -951,11 +989,10 @@ export function JoinLobby(props: JoinLobbyProps) {
         hostName={props.hostName}
         initialDevices={{ micId, camId, speakerId }}
         initialNotice={joinNotice}
-        onLeave={() => void leave()}
+        onLeave={leave}
         onEnded={() => {
           intentionalLeaveRef.current = true;
-          void roomRef.current?.disconnect().catch(() => undefined);
-          roomRef.current = null;
+          quitRoom();
           setGoneMessage('You ended this meeting, and the room is closed for everyone.');
           setScreen('gone');
         }}

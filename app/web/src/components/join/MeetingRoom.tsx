@@ -40,6 +40,7 @@ import {
   saveBlurPreference,
 } from '@/lib/background-blur';
 import { saveDeviceMemory, type DeviceMemory } from '@/lib/device-memory';
+import type { JoinDevice, MeetingDevices } from '@/lib/join-devices';
 import {
   colorForIdentity,
   displacedShareNotice,
@@ -115,6 +116,8 @@ import { ParticipantTile, type TileView } from './ParticipantTile';
 
 export interface MeetingRoomProps {
   room: Room;
+  /** What turns this participant's devices on, and off again if they leave meanwhile. */
+  devices: Pick<MeetingDevices<never, never>, 'turnOn'>;
   /** The booking this room belongs to (Epic 4 moderation endpoints). */
   bookingId: string;
   /** True when the local participant is the booking's host. */
@@ -826,11 +829,21 @@ export function MeetingRoom(props: MeetingRoomProps) {
     prevDisplayedSidRef.current = displayedShare?.trackSid ?? null;
   }, [displayedShare, shares, room, pushToast]);
 
+  /** LiveKit turns on a device it has already published; the first time is `devices`' to do. */
+  async function setDevice(device: JoinDevice, on: boolean) {
+    const me = room.localParticipant;
+    const mic = device === 'mic';
+    if (on && !me.getTrackPublication(mic ? Track.Source.Microphone : Track.Source.Camera)) {
+      await props.devices.turnOn(device);
+    } else if (mic) await me.setMicrophoneEnabled(on);
+    else await me.setCameraEnabled(on);
+  }
+
   async function toggleMic() {
     const target = !micEnabled;
     micIntentRef.current = target;
     try {
-      await room.localParticipant.setMicrophoneEnabled(target);
+      await setDevice('mic', target);
     } catch {
       pushToast(
         'Could not change your microphone. Check that the browser still has permission to use it.',
@@ -1100,7 +1113,7 @@ export function MeetingRoom(props: MeetingRoomProps) {
   async function toggleCamera() {
     setCamPausedNotice(false);
     try {
-      await room.localParticipant.setCameraEnabled(!camEnabled);
+      await setDevice('camera', !camEnabled);
     } catch {
       pushToast(
         'Could not change your camera. Check that the browser still has permission to use it.',

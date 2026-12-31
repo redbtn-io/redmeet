@@ -74,8 +74,8 @@ export function hasBlur(track: LocalVideoTrack): boolean {
 }
 
 /**
- * A fresh blur processor. Hand it to `setCameraEnabled(true, { processor })`
- * so the camera is blurred from its very first published frame, or to
+ * A fresh blur processor. Hand it to `MeetingDevices.turnOn` so the camera
+ * is blurred from its very first published frame, or to
  * `track.setProcessor` for a track that already exists.
  */
 export async function createBlurProcessor() {

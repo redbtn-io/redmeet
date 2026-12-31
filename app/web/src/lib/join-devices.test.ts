@@ -15,7 +15,7 @@
  * The simulated setup below mirrors the lobby's post-connect
  * sequence step for step.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { isJoinFailureType } from './join-events';
 import {
@@ -24,6 +24,7 @@ import {
   enableJoinDevice,
   errorNameOf,
   failureTypeForUncodedThrow,
+  MeetingDevices,
   type DeviceFailure,
   type JoinDevice,
 } from './join-devices';
@@ -34,14 +35,10 @@ class FakeParticipant {
 
   constructor(private fail: Partial<Record<JoinDevice, unknown>>) {}
 
-  async setMicrophoneEnabled(enabled: boolean) {
-    if (this.fail.mic !== undefined) throw this.fail.mic;
-    this.micOn = enabled;
-  }
-
-  async setCameraEnabled(enabled: boolean) {
-    if (this.fail.camera !== undefined) throw this.fail.camera;
-    this.camOn = enabled;
+  async turnOn(device: JoinDevice) {
+    if (this.fail[device] !== undefined) throw this.fail[device];
+    if (device === 'mic') this.micOn = true;
+    else this.camOn = true;
   }
 }
 
@@ -160,5 +157,104 @@ describe('errorNameOf', () => {
     expect(errorNameOf(undefined)).toBe('UnknownError');
     expect(errorNameOf({ name: 'not an identifier; DROP TABLE' })).toBe('UnknownError');
     expect(errorNameOf({ name: 42 })).toBe('UnknownError');
+  });
+});
+
+describe('the devices of one stay in a meeting', () => {
+  /** A LiveKit where every wait lasts until the test ends it. */
+  function setup() {
+    const track = { on: true, stop: () => void (track.on = false), setProcessor: vi.fn() };
+    const waits: Record<string, { done: (value?: unknown) => void; fail: (e: Error) => void }> = {};
+    const wait = (name: string) =>
+      new Promise<unknown>((done, fail) => void (waits[name] = { done, fail }));
+    track.setProcessor.mockImplementation(() => wait('blur'));
+    const target = {
+      createTracks: vi.fn(async () => {
+        await wait('browser');
+        return [track];
+      }),
+      publishTrack: vi.fn((_track: typeof track) => wait('server')),
+    };
+    const devices = new MeetingDevices<typeof track, string>(target);
+    /** Lets the promises that are ready run. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve));
+    return { track, waits, target, devices, settle };
+  }
+
+  it('publishes a device, and leaves it on', async () => {
+    const { track, waits, target, devices, settle } = setup();
+    const on = devices.turnOn('camera', 'blur');
+    waits.browser!.done();
+    await settle();
+    expect(track.setProcessor).toHaveBeenCalledWith('blur');
+    expect(target.publishTrack).not.toHaveBeenCalled();
+    waits.blur!.done();
+    await settle();
+    waits.server!.done();
+    await on;
+    expect(target.createTracks).toHaveBeenCalledWith({ video: true });
+    expect(track.on).toBe(true);
+  });
+
+  it('turns off a device that the browser hands out after the end', async () => {
+    const { track, waits, target, devices } = setup();
+    const on = devices.turnOn('mic');
+    devices.close();
+    waits.browser!.done();
+    await on;
+    expect(track.on).toBe(false);
+    expect(target.publishTrack).not.toHaveBeenCalled();
+  });
+
+  it.each(['blur', 'server'])('turns a device off at once when it ends waiting for the %s', async (step) => {
+    const { track, waits, target, devices, settle } = setup();
+    const on = devices.turnOn('camera', 'blur');
+    waits.browser!.done();
+    await settle();
+    if (step === 'server') {
+      waits.blur!.done();
+      await settle();
+    }
+    expect(track.on).toBe(true);
+    devices.close();
+    expect(track.on).toBe(false);
+    waits[step]!.done();
+    await on;
+    expect(track.on).toBe(false);
+    expect(target.publishTrack).toHaveBeenCalledTimes(step === 'server' ? 1 : 0);
+  });
+
+  it.each(['blur', 'server'])('turns a device off when the %s fails, and says so', async (step) => {
+    const { track, waits, devices, settle } = setup();
+    const on = devices.turnOn('camera', 'blur');
+    waits.browser!.done();
+    await settle();
+    if (step === 'server') {
+      waits.blur!.done();
+      await settle();
+    }
+    waits[step]!.fail(new Error('no'));
+    await expect(on).rejects.toThrow('no');
+    expect(track.on).toBe(false);
+  });
+
+  it('keeps quiet about a failure after the end, and starts nothing more', async () => {
+    const { waits, target, devices } = setup();
+    const on = devices.turnOn('mic');
+    devices.close();
+    waits.browser!.fail(new Error('no'));
+    await on;
+    await devices.turnOn('camera');
+    expect(target.createTracks).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks the browser once for a button pressed twice', async () => {
+    const { waits, target, devices, settle } = setup();
+    const both = Promise.all([devices.turnOn('mic'), devices.turnOn('mic')]);
+    waits.browser!.done();
+    await settle();
+    waits.server!.done();
+    await both;
+    expect(target.createTracks).toHaveBeenCalledTimes(1);
   });
 });
