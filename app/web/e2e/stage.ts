@@ -11,6 +11,9 @@ import { Gateway, type Account } from './gateway';
 import { MediaGate } from './media-gate';
 import { appEnv, E2E, type Ports } from './settings';
 
+/** Long enough for `next dev` to compile what is asked for the first time, on a busy machine too. */
+const PATIENCE_MS = 60_000;
+
 /** Everything a browser test plays on: the app, its database, LiveKit and a browser. */
 export class Stage {
   private constructor(
@@ -61,8 +64,7 @@ export class Stage {
       (route) => route.abort(),
     );
     await context.addInitScript(watchDevices);
-    // Long enough for `next dev` to compile what is asked for the first time.
-    context.setDefaultTimeout(60_000);
+    context.setDefaultTimeout(PATIENCE_MS);
     return context;
   }
 
@@ -242,7 +244,7 @@ export function devicesOn(page: Page): Promise<string[]> {
   );
 }
 
-export async function until(what: string, done: () => unknown, ms = 20_000): Promise<void> {
+export async function until(what: string, done: () => unknown, ms = PATIENCE_MS): Promise<void> {
   const deadline = Date.now() + ms;
   while (!(await done())) {
     if (Date.now() > deadline) throw new Error(`never happened: ${what}`);

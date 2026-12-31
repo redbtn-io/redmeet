@@ -27,6 +27,8 @@ interface Step {
   /** Lets go of what it waited for. */
   release: (scene: Scene) => Promise<unknown> | unknown;
   blur?: boolean;
+  /** The host joins, and not a guest. */
+  asHost?: boolean;
 }
 
 const held: Route[] = [];
@@ -43,13 +45,13 @@ const deviceAsked = (scene: Scene) =>
 const letDevicesGo = (scene: Scene) => scene.page.evaluate(() => window.devices.release());
 
 /** Published, as far as the page can tell only once the server has answered. */
-const publishing = (kind: string): Omit<Step, 'name'> => ({
+const publishing = (kind: string, after = 500): Omit<Step, 'name'> => ({
   prepare: holdDevice(kind),
   reached: async (scene) => {
     await deviceAsked(scene);
     scene.stage.media.mute();
     await letDevicesGo(scene);
-    await pause(500);
+    await pause(after);
   },
   release: ({ stage }) => stage.media.release(),
 });
@@ -131,15 +133,26 @@ const STEPS: Step[] = [
     reached: () => until('a request for the blur', () => held.length > 0),
     release: letRequestsGo,
   },
+  // By then the blur has loaded: the preview had it before.
+  { name: 'the blurred camera is being published', blur: true, ...publishing('video', 3000) },
+  {
+    name: 'the ticket of the host is on its way',
+    asHost: true,
+    prepare: holdRequests(/\/room-token/),
+    reached: () => until('a request for a ticket', () => held.length > 0),
+    release: letRequestsGo,
+  },
+  { name: 'the camera of the host is being published', asHost: true, ...publishing('video') },
 ];
 
 describe.skipIf(!ready)('leaving while connecting', () => {
   let stage: Stage;
   let host: Awaited<ReturnType<Stage['host']>>['host'];
+  let jwt: string;
 
   beforeAll(async () => {
     stage = await Stage.open();
-    ({ host } = await stage.host());
+    ({ host, jwt } = await stage.host());
     await stage.warm('/');
   });
 
@@ -147,10 +160,11 @@ describe.skipIf(!ready)('leaving while connecting', () => {
     await stage?.close();
   });
 
-  /** A guest in the lobby of a meeting of their own, camera and microphone on. */
-  async function lobby(blur = false) {
-    const { room, guestLink } = await stage.meeting(host);
+  /** A guest, or the host, in the lobby of a new meeting, camera and microphone on. */
+  async function lobby({ blur, asHost }: Pick<Step, 'blur' | 'asHost'> = {}) {
+    const { id, room, guestLink } = await stage.meeting(host);
     const context = await stage.context();
+    if (asHost) await stage.signIn(context, jwt);
     if (blur) await context.addInitScript(() => localStorage.setItem('redmeet.blur.v1', '1'));
     const page = await context.newPage();
     const reports: string[] = [];
@@ -160,8 +174,8 @@ describe.skipIf(!ready)('leaving while connecting', () => {
         reports.push(failureType ?? kind!);
       }
     });
-    await page.goto(guestLink);
-    await page.getByTestId('name-input').fill('Guest');
+    await page.goto(asHost ? `${stage.url}/join/${id}?as=host` : guestLink);
+    await page.getByTestId('name-input').fill('Somebody');
     return { page, room, reports };
   }
 
@@ -208,7 +222,7 @@ describe.skipIf(!ready)('leaving while connecting', () => {
   });
 
   it('joins with the background blurred, when nobody leaves', async () => {
-    const { page, room, reports } = await lobby(true);
+    const { page, room, reports } = await lobby({ blur: true });
     await previewOn(page);
     await until('a blurred preview', () => isBlurred(page, 'preview-video'));
     await page.getByTestId('join-button').click();
@@ -223,7 +237,7 @@ describe.skipIf(!ready)('leaving while connecting', () => {
   });
 
   it.each(STEPS)('while $name', async (step) => {
-    const { page, room, reports } = await lobby(step.blur);
+    const { page, room, reports } = await lobby(step);
     const scene = { stage, page };
     try {
       await previewOn(page);
@@ -320,6 +334,33 @@ describe.skipIf(!ready)('leaving while connecting', () => {
     await page.getByTestId('leave-button').click();
     await page.getByTestId('join-left').waitFor();
     await letDevicesGo(scene);
+    await expectGone(page, room);
+    await page.context().close();
+  });
+
+  it('back in the meeting, while the page still asks why it was put out before', async () => {
+    const { page, room } = await lobby();
+    const scene = { stage, page };
+    const joinWithBoth = async () => {
+      await previewOn(page);
+      await page.getByTestId('join-button').click();
+      await page.getByTestId('meeting-room').waitFor();
+      await until('both devices in the room', async () => [...(await stage.inRoom(room)).values()].join() === '2');
+    };
+    await joinWithBoth();
+    const [identity] = [...(await stage.inRoom(room)).keys()];
+    await holdRequests(/\/join-info/)(scene);
+    await stage.liveKit.removeParticipant(room, identity!);
+    await until('both devices off', async () => (await devicesOn(page)).length === 0);
+    await page.getByTestId('leave-button').click();
+    await page.getByTestId('rejoin-button').click();
+    await joinWithBoth();
+    await letRequestsGo(scene);
+    await pause(3000);
+    // In the meeting with both devices on, the page has to show the meeting.
+    expect((await stage.inRoom(room)).size).toBe(1);
+    expect(await page.getByTestId('meeting-room').isVisible()).toBe(true);
+    await page.getByTestId('leave-button').click();
     await expectGone(page, room);
     await page.context().close();
   });

@@ -8,6 +8,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { ready } from './settings';
 import { devicesOn, pause, Stage, until } from './stage';
 
+const MINUTE = 60_000;
+
 describe.skipIf(!ready)('ending a meeting without a connection', () => {
   let stage: Stage;
   let host: Awaited<ReturnType<Stage['host']>>['host'];
@@ -113,6 +115,24 @@ describe.skipIf(!ready)('ending a meeting without a connection', () => {
     await me.getByTestId('retry-button').click();
     await me.getByText('Meeting infrastructure is unreachable').waitFor();
     await me.context().setOffline(false);
+    await me.getByTestId('failed-end-button').click();
+    await expectEnded(me, guest, room);
+  });
+
+  it('after the time is up: says so too, and ends it from there', async () => {
+    const { MeetBooking } = await import('@/models/meet-booking');
+    const { hostIdentityFor } = await import('@/lib/rooms');
+    const { id, room, guestLink } = await stage.booking(host, { ends: -MINUTE, closes: 10 * MINUTE });
+    const me = await join(`${stage.url}/join/${id}?as=host`, 'Host', room, 1);
+    const guest = await join(guestLink, 'Guest', room, 2);
+    await MeetBooking.updateOne({ _id: id }, { roomExpiresAt: new Date(Date.now() - 1000) });
+    await stage.liveKit.removeParticipant(room, hostIdentityFor(String(host._id)));
+    await me.getByTestId('join-failed').waitFor();
+    await me.getByText('The meeting goes on for everyone else').waitFor();
+    // There is no way back in, which does not mean that it has ended.
+    await me.getByTestId('retry-button').click();
+    await me.getByText('Whoever is in the meeting can go on talking').waitFor();
+    expect(await guest.getByTestId('meeting-room').isVisible()).toBe(true);
     await me.getByTestId('failed-end-button').click();
     await expectEnded(me, guest, room);
   });
