@@ -115,7 +115,7 @@ describe.skipIf(!ready)('ending a meeting without a connection', () => {
     await me.context().setOffline(false);
     await me.getByTestId('failed-end-button').click();
     await expectEnded(me, guest, room);
-  }, 150_000);
+  });
 
   it('on the dashboard: the meeting stays where it can be joined and ended', async () => {
     const page = await visit(`${stage.url}/app`, true);

@@ -57,7 +57,7 @@ export function BrandingCard({ name, color, bookingUrl }: { name: string; color:
           Couldn’t check access. Retry
         </button>
       ) : !access ? <p className="mt-4 text-sm">Checking access…</p>
-        : access.premium ? <BrandEditor key={access.slug} initial={access} name={name} color={color} />
+        : access.premium ? <BrandEditor initial={access} slug={access.slug} name={name} color={color} />
         : <p className="mt-3 text-sm leading-relaxed text-text-secondary">
             Premium lets you replace redMeet branding with your own name, logo and colours and take bookings on your website.
             Your booking link and profile colour are included on the free plan.
@@ -66,7 +66,7 @@ export function BrandingCard({ name, color, bookingUrl }: { name: string; color:
   );
 }
 
-function BrandEditor({ initial, name, color }: { initial: Settings; name: string; color: string }) {
+function BrandEditor({ initial, slug, name, color }: { initial: Settings; slug: string; name: string; color: string }) {
   const [stored, setStored] = useState(initial);
   const [draft, setDraft] = useState<Branding>(initial.branding ?? {
     name, enabled: true, accent: color, background: '#fafafa', sites: [],
@@ -164,10 +164,10 @@ function BrandEditor({ initial, name, color }: { initial: Settings; name: string
       </form>
       {stored.branding?.enabled && (
         <div className="mt-4 space-y-3 border-t border-border pt-4 text-sm">
-          <a href={'/' + stored.slug} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">View live booking page ↗</a>
+          <a href={'/' + slug} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">View live booking page ↗</a>
           {stored.branding.sites.length > 0 && <p className="text-text-secondary">Paste the matching code into an HTML block on your booking page. Design changes appear automatically.</p>}
           {stored.branding.sites.map(site => {
-            const code = embedCode(window.location.origin, stored.slug, site);
+            const code = embedCode(window.location.origin, slug, site);
             return (
               <div key={site}>
                 <div className="flex flex-wrap items-center justify-between gap-2">

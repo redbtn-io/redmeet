@@ -7,6 +7,7 @@ import { inject } from 'vitest';
 
 import type { MeetHostDoc } from '@/models/meet-host';
 
+import { Gateway, type Account } from './gateway';
 import { MediaGate } from './media-gate';
 import { appEnv, E2E, type Ports } from './settings';
 
@@ -16,6 +17,7 @@ export class Stage {
     readonly ports: Ports,
     readonly browser: Browser,
     readonly media: MediaGate,
+    readonly calendars: Gateway,
     /** Asks the LiveKit server itself, past the gate. */
     readonly liveKit: RoomServiceClient,
   ) {
@@ -29,6 +31,7 @@ export class Stage {
     // The app's own modules seed the database, so they need its settings.
     Object.assign(process.env, appEnv(ports));
     const media = await MediaGate.listen(ports.media);
+    const calendars = await Gateway.listen(ports.gateway);
     await mongoose.connect(process.env.MONGODB_URI!);
     const browser = await chromium.launch({
       executablePath: process.env.TEST_CHROMIUM || undefined,
@@ -40,12 +43,13 @@ export class Stage {
       ],
     });
     const liveKit = new RoomServiceClient(E2E.liveKitUrl!, E2E.liveKitKey, E2E.liveKitSecret);
-    return new Stage(ports, browser, media, liveKit);
+    return new Stage(ports, browser, media, calendars, liveKit);
   }
 
   async close(): Promise<void> {
     await this.browser.close();
     await this.media.close();
+    await this.calendars.close();
     await mongoose.disconnect();
   }
 
@@ -57,20 +61,28 @@ export class Stage {
       (route) => route.abort(),
     );
     await context.addInitScript(watchDevices);
+    // Long enough for `next dev` to compile what is asked for the first time.
+    context.setDefaultTimeout(60_000);
     return context;
   }
 
   /** The first visit compiles a page, which is not for a test's time to pay. */
   async warm(...paths: string[]): Promise<void> {
-    for (const path of paths) await fetch(this.url + path, { signal: AbortSignal.timeout(150_000) });
+    const { jwt } = await this.host();
+    for (const path of paths) {
+      await fetch(this.url + path, {
+        headers: { cookie: `red_session=${jwt}` },
+        signal: AbortSignal.timeout(150_000),
+      });
+    }
   }
 
   /** A new host, with the meeting type and the session a test needs. */
   async host(name = 'Test Host') {
     const { ensureHost } = await import('@/lib/hosts');
     const { getAuth } = await import('@/lib/session');
-    const id = randomUUID();
-    const user = { userId: `e2e-${id}`, email: `h${id.slice(0, 8)}@example.com`, accountLevel: 4 };
+    const userId = String(new mongoose.Types.ObjectId());
+    const user = { userId, email: `h${randomUUID().slice(0, 8)}@example.com`, accountLevel: 4 };
     const { jwt, sessionId } = (await getAuth().createSessionWithDevice(user, {
       userAgent: 'e2e',
     })) as { jwt: string; sessionId?: string };
@@ -78,6 +90,36 @@ export class Stage {
     host.displayName = name;
     await host.save();
     return { host, jwt };
+  }
+
+  async givePremium(host: HydratedDocument<MeetHostDoc>): Promise<void> {
+    const { getAuth } = await import('@/lib/session');
+    const { getUserModel } = await import('@redbtn/redauth');
+    await getUserModel(await getAuth().getConnection()).collection.updateOne(
+      { _id: new mongoose.Types.ObjectId(host.ownerId) },
+      {
+        $set: {
+          email: host.ownerEmail,
+          entitlements: [{ product: 'redmeet', key: 'redmeet.premium', status: 'active' }],
+        },
+      },
+      { upsert: true },
+    );
+  }
+
+  /** Connects the host's calendar: these accounts, with these calendars ticked, as [account, calendar]. */
+  async connectCalendars(host: HydratedDocument<MeetHostDoc>, accounts: Account[], ticked: [number, string][]) {
+    const { sealSecret, credentialAad } = await import('@/lib/secrets');
+    this.calendars.accounts = accounts;
+    const pairs = ticked.map(([i, calendarId]) => ({ connectionId: accounts[i]!.connectionId, calendarId }));
+    host.gatewayCredential = sealSecret(`token-${host._id}`, credentialAad(String(host._id)));
+    host.googleConnectionId = accounts[0]!.connectionId;
+    host.googleConnectionEmail = accounts[0]!.email;
+    host.calendarSelection = pairs.map((pair, i) => ({
+      ...pair, email: accounts[ticked[i]![0]]!.email, summary: pair.calendarId,
+    }));
+    host.calendarWriteTarget = pairs[0]!;
+    await host.save();
   }
 
   async signIn(context: BrowserContext, jwt: string): Promise<void> {
