@@ -173,6 +173,10 @@ describe('the devices of one stay in a meeting', () => {
         await wait('browser');
         return [track];
       }),
+      createScreenTracks: vi.fn(async () => {
+        await wait('browser');
+        return [track];
+      }),
       publishTrack: vi.fn((_track: typeof track) => wait('server')),
     };
     const devices = new MeetingDevices<typeof track, string>(target);
@@ -196,9 +200,9 @@ describe('the devices of one stay in a meeting', () => {
     expect(track.on).toBe(true);
   });
 
-  it('turns off a device that the browser hands out after the end', async () => {
+  it.each(['mic', 'screen'] as const)('turns off a %s that the browser hands out after the end', async (device) => {
     const { track, waits, target, devices } = setup();
-    const on = devices.turnOn('mic');
+    const on = devices.turnOn(device);
     devices.close();
     waits.browser!.done();
     await on;

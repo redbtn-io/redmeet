@@ -257,20 +257,43 @@ describe.skipIf(!ready)('leaving while connecting', () => {
     await page.context().close();
   });
 
-  it('from the room, while the browser asks for a device', async () => {
+  it.each([
+    { what: 'the camera', kind: 'video', button: 'room-camera-toggle', before: 'off' },
+    { what: 'the camera it had before', kind: 'video', button: 'room-camera-toggle', before: 'on' },
+    { what: 'the microphone', kind: 'audio', button: 'room-mic-toggle', before: 'off' },
+    { what: 'a screen to share', kind: 'screen', button: 'room-share-toggle', before: 'none' },
+  ])('from the room, while the browser asks for $what', async ({ kind, button, before }) => {
     const { page, room } = await lobby();
     const scene = { stage, page };
     await previewOn(page);
-    await page.getByTestId('camera-toggle').click();
+    if (before === 'off') {
+      await page.getByTestId(kind === 'video' ? 'camera-toggle' : 'mic-toggle').click();
+    }
     await page.getByTestId('join-button').click();
     await page.getByTestId('meeting-room').waitFor();
-    await holdDevice('video')(scene);
-    await page.getByTestId('room-camera-toggle').click();
+    if (before === 'on') {
+      await page.getByTestId(button).click();
+      await until('the camera off', async () => !(await devicesOn(page)).includes('video'));
+    }
+    await holdDevice(kind)(scene);
+    await page.getByTestId(button).click();
     await deviceAsked(scene);
     await page.getByTestId('leave-button').click();
     await page.getByTestId('join-left').waitFor();
     await letDevicesGo(scene);
     await expectGone(page, room);
+    await page.context().close();
+  });
+
+  it('shares a screen, when nobody leaves', async () => {
+    const { page, room } = await lobby();
+    await page.getByTestId('join-button').click();
+    await page.getByTestId('meeting-room').waitFor();
+    await page.getByTestId('room-share-toggle').click();
+    await page.getByTestId('share-stage').waitFor();
+    await until('three tracks', async () => [...(await stage.inRoom(room)).values()].join() === '3');
+    await page.getByTestId('room-share-toggle').click();
+    await until('two tracks', async () => [...(await stage.inRoom(room)).values()].join() === '2');
     await page.context().close();
   });
 });

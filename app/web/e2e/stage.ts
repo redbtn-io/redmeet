@@ -110,9 +110,9 @@ export class Stage {
 declare global {
   interface Window {
     devices: {
-      /** Every camera and microphone track the page was ever given, copies too. */
+      /** Every camera, microphone and screen track the page was ever given, copies too. */
       given: MediaStreamTrack[];
-      /** Requests of this kind wait until `release`. */
+      /** Requests of this kind (audio, video, audio+video, screen) wait until `release`. */
       hold: string | null;
       waiting: number;
       release: () => void;
@@ -136,17 +136,28 @@ function watchDevices(): void {
   };
   window.devices = devices;
   if (!navigator.mediaDevices) return;
-  const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-  navigator.mediaDevices.getUserMedia = async (wanted) => {
-    const kind = [wanted?.audio && 'audio', wanted?.video && 'video'].filter(Boolean).join('+');
+  const give = async (kind: string, from: () => MediaStream | Promise<MediaStream>) => {
     if (devices.hold === kind) {
       devices.waiting += 1;
       await new Promise<void>((go) => open.push(go));
     }
-    const stream = await ask(wanted);
+    const stream = await from();
     devices.given.push(...stream.getTracks());
     return stream;
   };
+  const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getUserMedia = (wanted) =>
+    give([wanted?.audio && 'audio', wanted?.video && 'video'].filter(Boolean).join('+'), () =>
+      ask(wanted),
+    );
+  // A browser without a window has no screen to share: a picture stands in for it.
+  navigator.mediaDevices.getDisplayMedia = () =>
+    give('screen', () => {
+      const canvas = document.createElement('canvas');
+      const picture = canvas.getContext('2d')!;
+      setInterval(() => picture.fillRect(0, 0, Math.random() * 300, 150), 100);
+      return canvas.captureStream(10);
+    });
   const copy = MediaStreamTrack.prototype.clone;
   MediaStreamTrack.prototype.clone = function clone() {
     const track = copy.call(this);

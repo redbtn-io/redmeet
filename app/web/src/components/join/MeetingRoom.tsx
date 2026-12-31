@@ -1133,7 +1133,7 @@ export function MeetingRoom(props: MeetingRoomProps) {
       return;
     }
     try {
-      await room.localParticipant.setScreenShareEnabled(true);
+      await props.devices.turnOn('screen');
     } catch {
       pushToast(
         'Screen sharing did not start. If you closed the picker, that is fine, nothing was shared.',
