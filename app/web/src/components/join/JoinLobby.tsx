@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LocalVideoTrack, Room, RoomEvent, type LocalTrack } from 'livekit-client';
 import { ChevronDown, Mic, MicOff, Sparkles, Video, VideoOff } from 'lucide-react';
@@ -136,6 +137,7 @@ export function JoinLobby(props: JoinLobbyProps) {
   const { bookingId, mode, guestToken, opensAt, closesAt, opensLabel, closesLabel } = props;
   const waitingRoom = mode === 'guest' && props.entryMode === 'waiting_room';
   const isInstant = props.kind === 'instant';
+  const router = useRouter();
   const [inviteCopied, setInviteCopied] = useState(false);
 
   /**
@@ -448,6 +450,16 @@ export function JoinLobby(props: JoinLobbyProps) {
       quitRoom();
     };
   }, [stopPreview, quitRoom]);
+
+  // When the room closes is what the server said as it made this
+  // page, and the host may have extended it since. So once that
+  // time is up, and after a meeting, the page is read again: the
+  // server says when it closes now, or that it has. Until then
+  // nobody is refused by the clock of their own computer.
+  const timeIsUp = Date.now() > new Date(closesAt).getTime();
+  useEffect(() => {
+    if (screen === 'left' || (screen === 'lobby' && timeIsUp)) router.refresh();
+  }, [router, screen, timeIsUp, closesAt]);
 
   /**
    * The lobby's one read of the booking (Epic 2's join-info,
@@ -864,7 +876,6 @@ export function JoinLobby(props: JoinLobbyProps) {
   }
 
   const notYetOpen = Date.now() < new Date(opensAt).getTime();
-  const alreadyClosed = Date.now() > new Date(closesAt).getTime();
 
   const deviceLabel = (d: MediaDeviceInfo, kind: string, i: number) =>
     d.label || `${kind} ${i + 1}`;
@@ -1008,11 +1019,7 @@ export function JoinLobby(props: JoinLobbyProps) {
   // under it on a phone. Device pickers fold away; most people
   // never need them.
   const previewLive = camOn && (previewState === 'ready' || previewState === 'starting');
-  const joinDisabledLabel = alreadyClosed
-    ? 'This meeting has ended'
-    : notYetOpen
-      ? `Room opens at ${opensLabel}`
-      : null;
+  const joinDisabledLabel = notYetOpen ? `Room opens at ${opensLabel}` : null;
   const primaryButton =
     'w-full rounded-full bg-[var(--primary-color)] px-6 py-3 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50';
   const previewButton = (on: boolean) =>
@@ -1268,7 +1275,7 @@ export function JoinLobby(props: JoinLobbyProps) {
                 <button
                   type="button"
                   data-testid="ask-again-button"
-                  disabled={notYetOpen || alreadyClosed || !name.trim() || admissionBusy}
+                  disabled={notYetOpen || !name.trim() || admissionBusy}
                   onClick={() => void askToJoin()}
                   className={`mt-3 ${primaryButton}`}
                 >
@@ -1280,13 +1287,13 @@ export function JoinLobby(props: JoinLobbyProps) {
                 <button
                   type="button"
                   data-testid="ask-to-join-button"
-                  disabled={notYetOpen || alreadyClosed || !name.trim() || admissionBusy}
+                  disabled={notYetOpen || !name.trim() || admissionBusy}
                   onClick={() => void askToJoin()}
                   className={primaryButton}
                 >
                   {joinDisabledLabel ?? 'Ask to join'}
                 </button>
-                {!notYetOpen && !alreadyClosed && (
+                {!notYetOpen && (
                   <p className="mt-2 text-center text-xs text-text-secondary">
                     This meeting uses a waiting room. Ask to join, and {props.hostName} will let
                     you in.
@@ -1298,13 +1305,13 @@ export function JoinLobby(props: JoinLobbyProps) {
                 <button
                   type="button"
                   data-testid="join-button"
-                  disabled={notYetOpen || alreadyClosed || !name.trim()}
+                  disabled={notYetOpen || !name.trim()}
                   onClick={() => void join()}
                   className={primaryButton}
                 >
                   {joinDisabledLabel ?? 'Join meeting'}
                 </button>
-                {!notYetOpen && !alreadyClosed && (
+                {!notYetOpen && !timeIsUp && (
                   <p className="mt-2 text-center text-xs text-text-secondary">
                     {waitingRoom
                       ? `The host let you in. The room closes at ${closesLabel}.`

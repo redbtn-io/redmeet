@@ -35,6 +35,8 @@ interface Booking {
   meetingName: string;
   calendarError: string | null;
   roomStatus?: string;
+  /** When the room closes: some time after the planned end, later if the host extended it. */
+  roomExpiresAt?: string | null;
   guestJoinUrl?: string | null;
   recording?: {
     status: string;
@@ -416,11 +418,18 @@ export default function Dashboard() {
                   {dayBookings.map((b) => {
                     const start = new Date(b.start);
                     const end = new Date(b.end);
-                    // An instant meeting is over when its room is closed,
+                    // A meeting that runs over can be joined until its room
+                    // closes. An instant one is over when its room is closed,
                     // well before the end time it was made with.
+                    const overtime =
+                      end < new Date() &&
+                      b.roomStatus !== 'closed' &&
+                      !!b.roomExpiresAt &&
+                      new Date(b.roomExpiresAt) > new Date();
                     const ended =
-                      end < new Date() || (b.kind === 'instant' && b.roomStatus === 'closed');
-                    const ongoing = start < new Date() && !ended;
+                      (end < new Date() && !overtime) ||
+                      (b.kind === 'instant' && b.roomStatus === 'closed');
+                    const ongoing = start < new Date() && !ended && !overtime;
                     return (
                       <div
                         key={b.id}
@@ -543,7 +552,7 @@ export default function Dashboard() {
                               >
                                 {busyId === b.id ? 'Working...' : 'End meeting'}
                               </button>
-                            ) : (
+                            ) : overtime ? null : (
                               <>
                                 {(b.status === 'calendar_failed' ||
                                   b.status === 'pending_calendar') && (

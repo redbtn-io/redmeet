@@ -100,6 +100,33 @@ export class Stage {
     return { id: String(meeting._id), room: meeting.roomId!, guestLink: `${this.url}/join/${meeting._id}?t=${meeting.guestJoinToken}` };
   }
 
+  /** A booked meeting whose planned end is `ends` ms from now and whose room closes `closes` ms from now. */
+  async booking(host: HydratedDocument<MeetHostDoc>, { ends, closes }: { ends: number; closes: number }) {
+    const { MeetBooking } = await import('@/models/meet-booking');
+    const { MeetType } = await import('@/models/meet-type');
+    const { ensureBookingRoom } = await import('@/lib/rooms');
+    const type = await MeetType.findOne({ hostId: host._id });
+    const end = new Date(Date.now() + ends);
+    const booking = await MeetBooking.create({
+      hostId: host._id,
+      meetTypeId: type!._id,
+      guestName: `Guest ${randomUUID().slice(0, 6)}`,
+      guestEmail: 'guest@example.com',
+      start: new Date(end.getTime() - 30 * 60_000),
+      end,
+      status: 'confirmed',
+    });
+    await ensureBookingRoom(booking, type!);
+    booking.roomExpiresAt = new Date(Date.now() + closes);
+    await booking.save();
+    return {
+      id: String(booking._id),
+      room: booking.roomId!,
+      guestName: booking.guestName,
+      guestLink: `${this.url}/join/${booking._id}?t=${booking.guestJoinToken}`,
+    };
+  }
+
   /** The people LiveKit has in a room, by identity, with how many tracks each publishes. */
   async inRoom(room: string): Promise<Map<string, number>> {
     const people = await this.liveKit.listParticipants(room).catch(() => []);
