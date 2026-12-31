@@ -107,6 +107,9 @@ export async function GET(
     entryMode: booking.entryMode ?? 'open',
     admissionState,
     removed: (booking.removedIdentities ?? []).includes(identity),
+    // Ended by the host, or cancelled. `phase` is also closed
+    // once the time is up, when people may still be talking.
+    ended: booking.roomStatus === 'closed',
     // Epic 6: the recording state the in-room guest UI polls,
     // so the recording indicator and the start announcement
     // are driven by server state for everyone in the room,

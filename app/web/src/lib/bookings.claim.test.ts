@@ -10,6 +10,8 @@
  * The seeded host has NO connected calendar, so bookings land in
  * pending_calendar and no gateway call is ever made.
  */
+import { randomUUID } from 'node:crypto';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { weekdayAhead } from '../../test/weekday';
@@ -90,6 +92,61 @@ describe.skipIf(!TEST_URI)('atomic slot claim', () => {
     );
     const count = await MeetBooking.countDocuments({ hostId: host._id });
     expect(count).toBe(1);
+  }, 30000);
+
+  it('finds the booking of an attempt that is sent again, and only for that attempt', async () => {
+    const day = weekdayAhead(18);
+    const { slots } = await bookings.availabilityFor(host, type, day);
+    const first = { ...input('Guest Again'), date: day, time: slots[0]!.label, attempt: randomUUID() };
+    const booking = await bookings.createBooking(host, type, first);
+    await expect(bookings.createBooking(host, type, first)).rejects.toBeInstanceOf(
+      bookings.BookingConflictError,
+    );
+    expect(String((await bookings.bookingOfAttempt(host, type, first))?._id)).toBe(String(booking._id));
+    for (const other of [
+      { ...first, attempt: randomUUID() },
+      { ...first, attempt: undefined },
+      { ...first, time: slots[4]!.label },
+    ]) {
+      expect(await bookings.bookingOfAttempt(host, type, other)).toBeNull();
+    }
+    await bookings.cancelBooking(host, booking);
+    expect(await bookings.bookingOfAttempt(host, type, first)).toBeNull();
+  }, 30000);
+
+  it('gives a booking that is sent again back only when all of it is the same', async () => {
+    const { POST } = await import('@/app/api/public/[user]/[meeting]/book/route');
+    await MeetType.create({ hostId: host._id, slug: 'other', name: 'Other call', lengthMinutes: 30, active: true, sort: 1 });
+    const day = weekdayAhead(25);
+    const { slots } = await bookings.availabilityFor(host, type, day);
+    const first = {
+      ...input('Guest Same'),
+      date: day,
+      time: slots[0]!.label,
+      phone: '(212) 555-0123',
+      comments: 'Hello',
+      attempt: randomUUID(),
+    };
+    const send = async (body: object, meeting = type.slug) => {
+      const res = await POST(
+        new Request('http://test.local/book', { method: 'POST', body: JSON.stringify(body) }),
+        { params: Promise.resolve({ user: host.slug, meeting }) },
+      );
+      return { status: res.status, ...((await res.json()) as { booking?: object; code?: string }) };
+    };
+    const made = await send(first);
+    expect(made).toMatchObject({ status: 201, booking: { guestName: 'Guest Same', meetingSlug: 'intro' } });
+    expect(await send(first)).toEqual(made);
+    const taken = { status: 409, code: 'slot_unavailable', error: expect.any(String) };
+    for (const other of [
+      { name: 'Guest Other' },
+      { email: 'other@example.com' },
+      { phone: '' },
+      { comments: '' },
+    ]) {
+      expect(await send({ ...first, ...other })).toEqual(taken);
+    }
+    expect(await send(first, 'other')).toEqual(taken);
   }, 30000);
 
   it('holds the slot for a calendar_failed booking', async () => {

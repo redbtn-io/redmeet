@@ -259,6 +259,11 @@ export const bookingInputSchema = z.object({
   email: z.string().email().max(200),
   phone: z.string().max(30).optional().default(''),
   comments: z.string().max(1000).optional().default(''),
+  /**
+   * A random name for this one attempt, made by the guest's page. Sent
+   * again because no answer came, it finds the booking it has made.
+   */
+  attempt: z.string().regex(/^[\w-]{20,64}$/).optional(),
 });
 export type BookingInput = z.infer<typeof bookingInputSchema>;
 

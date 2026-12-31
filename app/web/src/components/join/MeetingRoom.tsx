@@ -40,6 +40,8 @@ import {
   saveBlurPreference,
 } from '@/lib/background-blur';
 import { saveDeviceMemory, type DeviceMemory } from '@/lib/device-memory';
+import { endMeeting, NOT_ENDED } from '@/lib/end-meeting';
+import type { JoinDevice, MeetingDevices } from '@/lib/join-devices';
 import {
   colorForIdentity,
   displacedShareNotice,
@@ -50,6 +52,7 @@ import {
   tileAspectFor,
   type ShareRef,
 } from '@/lib/room-ui';
+import type { JoinInfo } from './JoinLobby';
 import { ParticipantTile, type TileView } from './ParticipantTile';
 
 /**
@@ -115,17 +118,19 @@ import { ParticipantTile, type TileView } from './ParticipantTile';
 
 export interface MeetingRoomProps {
   room: Room;
+  /** What turns this participant's devices on, and off again if they leave meanwhile. */
+  devices: Pick<MeetingDevices<never, never>, 'turnOn'>;
   /** The booking this room belongs to (Epic 4 moderation endpoints). */
   bookingId: string;
   /** True when the local participant is the booking's host. */
   isHost: boolean;
   /**
-   * The guest's join token (Epic 6): guests poll the public
-   * join-info endpoint with it for server driven room state
-   * (the recording indicator above all). Null for the host,
-   * whose poll is the session gated waiting endpoint.
+   * The guest's read of join-info (Epic 6), polled for server
+   * driven room state: the recording indicator above all, and
+   * whether this guest still belongs here. The host's poll is
+   * the session gated waiting endpoint instead.
    */
-  guestToken: string | null;
+  loadJoinInfo: () => Promise<JoinInfo | null>;
   /**
    * The share link for an instant meeting (Epic 8): the host
    * gets an Invite button in the room that copies it. Null for
@@ -172,6 +177,24 @@ const KIND_LABEL = {
 } as const;
 
 type DeviceKind = keyof typeof KIND_LABEL;
+
+/**
+ * Ask the server how the meeting stands: every few seconds,
+ * and at once when the connection goes or comes back. Whoever
+ * is cut off hears of nothing, neither that the host removed
+ * them nor that the meeting ended.
+ */
+function keepAsking(room: Room, ask: () => Promise<void>): () => void {
+  const events = [RoomEvent.SignalReconnecting, RoomEvent.Reconnecting, RoomEvent.Reconnected] as const;
+  const now = () => void ask();
+  now();
+  const timer = setInterval(now, 3000);
+  for (const event of events) room.on(event, now);
+  return () => {
+    clearInterval(timer);
+    for (const event of events) room.off(event, now);
+  };
+}
 
 /** mm:ss for the recording clock. */
 function formatElapsed(totalSeconds: number): string {
@@ -430,6 +453,9 @@ export function MeetingRoom(props: MeetingRoomProps) {
   const [hostMuted, setHostMuted] = useState(false);
   const [confirmMuteAll, setConfirmMuteAll] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [ending, setEnding] = useState(false);
+  /** Why the meeting has not ended, when the host asked for it. */
+  const [notEnded, setNotEnded] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   // Who is waiting to be let in. A booked meeting has at most
   // one (identity null: the decision needs none); an instant
@@ -826,11 +852,21 @@ export function MeetingRoom(props: MeetingRoomProps) {
     prevDisplayedSidRef.current = displayedShare?.trackSid ?? null;
   }, [displayedShare, shares, room, pushToast]);
 
+  /** LiveKit turns on a device it has already published; the first time is `devices`' to do. */
+  async function setDevice(device: JoinDevice, on: boolean) {
+    const me = room.localParticipant;
+    const mic = device === 'mic';
+    if (on && !me.getTrackPublication(mic ? Track.Source.Microphone : Track.Source.Camera)) {
+      await props.devices.turnOn(device);
+    } else if (mic) await me.setMicrophoneEnabled(on);
+    else await me.setCameraEnabled(on);
+  }
+
   async function toggleMic() {
     const target = !micEnabled;
     micIntentRef.current = target;
     try {
-      await room.localParticipant.setMicrophoneEnabled(target);
+      await setDevice('mic', target);
     } catch {
       pushToast(
         'Could not change your microphone. Check that the browser still has permission to use it.',
@@ -864,7 +900,7 @@ export function MeetingRoom(props: MeetingRoomProps) {
    */
   const moderate = useCallback(
     async (
-      action: 'mute' | 'mute_all' | 'remove' | 'end' | 'admit' | 'deny',
+      action: 'mute' | 'mute_all' | 'remove' | 'admit' | 'deny',
       identity?: string,
     ): Promise<Record<string, unknown> | null> => {
       try {
@@ -905,6 +941,7 @@ export function MeetingRoom(props: MeetingRoomProps) {
         const res = await fetch(`/api/v0/bookings/${props.bookingId}/waiting`);
         if (!res.ok) return;
         const data = (await res.json()) as {
+          ended: boolean;
           admission?: { state: string; name: string } | null;
           admissions?: { identity: string; name: string; state: string }[];
           recording?: { status: string; startedAt: string | null };
@@ -913,6 +950,9 @@ export function MeetingRoom(props: MeetingRoomProps) {
           extensionsLeft: number;
         };
         if (cancelled) return;
+        // Ended from the dashboard or another tab. Leaving
+        // brings up the lobby's words for it.
+        if (data.ended) return void room.disconnect();
         setExtension({
           closesAt: data.closesAt,
           minutes: data.extensionMinutes,
@@ -933,14 +973,13 @@ export function MeetingRoom(props: MeetingRoomProps) {
         // Polling is best effort; the next round retries.
       }
     };
-    void load();
-    const timer = setInterval(() => void load(), 3000);
+    const stop = keepAsking(room, load);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.isHost, props.bookingId]);
+  }, [room, props.isHost, props.bookingId]);
 
   /**
    * One recording state read (Epic 6): adopt the server's
@@ -966,31 +1005,23 @@ export function MeetingRoom(props: MeetingRoomProps) {
   // into the room. It returns the recording state and nothing
   // about the file (story 6.2.2).
   useEffect(() => {
-    if (props.isHost || !props.guestToken) return;
+    if (props.isHost) return;
     let cancelled = false;
     const load = async () => {
-      try {
-        const res = await fetch(
-          `/api/public/bookings/${props.bookingId}/join-info?t=${encodeURIComponent(props.guestToken!)}`,
-        );
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          recording?: { status: string; startedAt: string | null };
-        };
-        if (cancelled || !data.recording) return;
-        applyRecordingState(data.recording);
-      } catch {
-        // Polling is best effort; the next round retries.
-      }
+      // Polling is best effort: without an answer the next round retries.
+      const info = await props.loadJoinInfo();
+      if (cancelled || !info) return;
+      // Leaving brings up the lobby's words for either.
+      if (info.removed || info.ended) return void room.disconnect();
+      if (info.recording) applyRecordingState(info.recording);
     };
-    void load();
-    const timer = setInterval(() => void load(), 3000);
+    const stop = keepAsking(room, load);
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      stop();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.isHost, props.bookingId, props.guestToken]);
+  }, [room, props.isHost, props.loadJoinInfo]);
 
   // The recording clock: elapsed time since the server said
   // recording started, ticked locally for display.
@@ -1087,11 +1118,14 @@ export function MeetingRoom(props: MeetingRoomProps) {
     }
   }
 
-  async function endMeeting() {
-    const data = await moderate('end');
-    setConfirmEnd(false);
-    if (!data) return;
-    props.onEnded();
+  /** The question stays, or comes back, until the meeting has ended. */
+  async function end() {
+    setEnding(true);
+    const why = await endMeeting(props.bookingId);
+    if (!why) return props.onEnded();
+    setEnding(false);
+    setNotEnded(why);
+    setConfirmEnd(true);
   }
 
   const roleFor = (tile: TileView): string =>
@@ -1100,7 +1134,7 @@ export function MeetingRoom(props: MeetingRoomProps) {
   async function toggleCamera() {
     setCamPausedNotice(false);
     try {
-      await room.localParticipant.setCameraEnabled(!camEnabled);
+      await setDevice('camera', !camEnabled);
     } catch {
       pushToast(
         'Could not change your camera. Check that the browser still has permission to use it.',
@@ -1120,7 +1154,7 @@ export function MeetingRoom(props: MeetingRoomProps) {
       return;
     }
     try {
-      await room.localParticipant.setScreenShareEnabled(true);
+      await props.devices.turnOn('screen');
     } catch {
       pushToast(
         'Screen sharing did not start. If you closed the picker, that is fine, nothing was shared.',
@@ -2037,12 +2071,20 @@ export function MeetingRoom(props: MeetingRoomProps) {
       )}
       {confirmEnd && (
         <ConfirmDialog
-          title="End the meeting for everyone?"
-          body="Everyone is disconnected and the room closes."
-          confirmLabel="End meeting"
+          title={notEnded ? NOT_ENDED : 'End the meeting for everyone?'}
+          body={
+            notEnded
+              ? `${notEnded} Until it ends, everyone in it can go on talking.`
+              : 'Everyone is disconnected and the room closes.'
+          }
+          confirmLabel={ending ? 'Ending...' : notEnded ? 'Try again' : 'End meeting'}
           confirmTestId="end-meeting-confirm"
-          onConfirm={() => void endMeeting()}
-          onCancel={() => setConfirmEnd(false)}
+          busy={ending}
+          onConfirm={() => void end()}
+          onCancel={() => {
+            setConfirmEnd(false);
+            setNotEnded(null);
+          }}
         />
       )}
 

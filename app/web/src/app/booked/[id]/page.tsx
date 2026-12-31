@@ -73,7 +73,9 @@ export default async function BookedPage({
       : booking.status === 'cancelled'
         ? 'This slot has been released. If you were invited, a cancellation notice follows from Google Calendar.'
         : booking.status === 'pending_calendar'
-          ? 'Your slot is held. The calendar invite has not gone out yet, because the host calendar is not connected. Your host can see this booking.'
+          ? booking.calendarError
+            ? 'Your slot is held. The calendar invite has not gone out yet, because the host calendar is not connected. Your host can see this booking.'
+            : 'Your slot is held. The calendar invite has not gone out yet. When it does, it will come from Google Calendar.'
           : 'Your slot is held. The calendar invite hit a snag on our side, and we are retrying it. When it lands, it will come from Google Calendar.';
 
   return (

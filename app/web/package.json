@@ -22,6 +22,7 @@
     "@types/node": "^26.6.2",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "playwright-core": "^1.66.1",
     "tailwindcss": "^4",
     "typescript": "^7.0.2",
     "vitest": "^5.0.1"
@@ -35,7 +36,8 @@
     "dev": "next dev",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "node scripts/copy-mediapipe.mjs && vitest run --config vitest.e2e.config.ts"
   },
   "type": "module",
   "version": "0.1.0"

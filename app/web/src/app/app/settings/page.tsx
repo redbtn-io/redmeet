@@ -87,6 +87,9 @@ const labelCls = 'mb-1 block text-xs font-medium uppercase tracking-wider text-t
 
 const UNREACHABLE = 'Could not reach the server. Try again.';
 
+/** What is typed on this page and saved only by the button of its own card. */
+const TYPED = ['slug', 'displayName', 'bio', 'color', 'availabilityWindows'] as const;
+
 /** The text of an error line. `onNew` hears of every new one. */
 function useError(onNew: () => void) {
   const [error, setText] = useState<string | null>(null);
@@ -137,13 +140,14 @@ export default function Settings() {
     extensionsAllowed: 1,
   });
 
-  async function load() {
+  /** Read the meeting types, and for a page just opened the host too. */
+  async function load(opened = false) {
     try {
       const [me, t] = await Promise.all([
-        fetch('/api/v0/me').then((r) => (r.ok ? r.json() : Promise.reject(new Error('me')))),
+        opened && fetch('/api/v0/me').then((r) => (r.ok ? r.json() : Promise.reject(new Error('me')))),
         fetch('/api/v0/meeting-types').then((r) => (r.ok ? r.json() : Promise.reject(new Error('types')))),
       ]);
-      setHost(me.host);
+      if (me) setHost(me.host);
       setTypes(t.meetingTypes ?? []);
     } catch {
       setError('Could not load your settings. Try again in a moment.');
@@ -151,8 +155,19 @@ export default function Settings() {
   }
 
   useEffect(() => {
-    void load();
+    void load(true);
   }, []);
+
+  /**
+   * A card has saved `sent`. What is typed in the others stays, and so
+   * does what was typed in this one while it was being saved.
+   */
+  function takeSaved(next: Host, sent: Partial<Host> = {}) {
+    setHost((now) => ({
+      ...next,
+      ...(now && Object.fromEntries(TYPED.filter((f) => sent[f] !== now[f]).map((f) => [f, now[f]]))),
+    }));
+  }
 
   /** Say that something was saved, for a moment, whichever card it came from. */
   function showSaved(note: string) {
@@ -162,7 +177,7 @@ export default function Settings() {
     savedTimer.current = setTimeout(() => setSaved(null), 2500);
   }
 
-  async function saveProfile(patch: Record<string, unknown>, note: string) {
+  async function saveProfile(patch: Partial<Host>, note: string) {
     setError(null);
     try {
       const res = await fetch('/api/v0/profile', {
@@ -175,7 +190,7 @@ export default function Settings() {
         setError(data.error ?? 'Could not save. Try again.');
         return;
       }
-      setHost(data.host);
+      takeSaved(data.host, patch);
       showSaved(note);
     } catch {
       setError(UNREACHABLE);
@@ -353,7 +368,7 @@ export default function Settings() {
 
         <CalendarCard
           host={host}
-          setHost={setHost}
+          setHost={(h) => takeSaved(h)}
           onSaved={showSaved}
           onError={() => setCardErrorNewest(true)}
           errorInView={cardErrorNewest}
@@ -361,7 +376,7 @@ export default function Settings() {
 
         <HoursCard
           host={host}
-          setHost={setHost}
+          setHost={(h) => takeSaved(h, { availabilityWindows: host.availabilityWindows })}
           onSaved={showSaved}
           onError={() => setCardErrorNewest(true)}
           errorInView={cardErrorNewest}
@@ -663,9 +678,22 @@ function CalendarCard({
       .then((r) => r.json())
       .then((data) => {
         if (!live) return;
-        setGroups(data.accounts ?? []);
-        setGroupsError(data.error ?? null);
         const sel: SelectionEntry[] = data.selection ?? host.calendarSelection ?? [];
+        // An account that cannot be read lists nothing. What is ticked
+        // there still blocks slots, and stays as it is until it can be read.
+        setGroups(
+          ((data.accounts ?? []) as AccountGroup[]).map((group) =>
+            group.error
+              ? {
+                  ...group,
+                  calendars: sel
+                    .filter((e) => e.connectionId === group.connectionId)
+                    .map((e) => ({ id: e.calendarId, summary: e.summary, primary: false, accessRole: '' })),
+                }
+              : group,
+          ),
+        );
+        setGroupsError(data.error ?? null);
         setSelected(sel.map((e) => pairKey(e.connectionId, e.calendarId)));
         const wt = data.writeTarget ?? host.calendarWriteTarget;
         setWriteKey(wt ? pairKey(wt.connectionId, wt.calendarId) : '');
@@ -805,7 +833,14 @@ function CalendarCard({
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
         setHost(data.host);
-        onSaved('Calendar settings saved.');
+        const keys = (list: SelectionEntry[]) =>
+          list.map((en) => pairKey(en.connectionId, en.calendarId)).sort();
+        const saved = keys(data.host.calendarSelection);
+        if (saved.join() === keys(entries).join()) return onSaved('Calendar settings saved.');
+        const wt = data.host.calendarWriteTarget;
+        setSelected(saved);
+        setWriteKey(pairKey(wt.connectionId, wt.calendarId));
+        setFlowError('Saved. One of your accounts cannot be read right now, so nothing has changed there.');
       } else {
         setFlowError(data.error ?? 'Could not save calendar settings.');
       }
@@ -817,10 +852,11 @@ function CalendarCard({
   function openCreate() {
     setFlowError(null);
     const writeConn = writeKey.split('|')[0];
+    const readable = groups?.filter((g) => !g.error);
     const fallback =
-      groups?.find((g) => g.connectionId === writeConn) ??
-      groups?.find((g) => g.isDefault) ??
-      groups?.[0];
+      readable?.find((g) => g.connectionId === writeConn) ??
+      readable?.find((g) => g.isDefault) ??
+      readable?.[0];
     setNewCalAccount(fallback?.connectionId ?? '');
     setCreating(true);
   }
@@ -935,10 +971,16 @@ function CalendarCard({
                       ) : null}
                     </p>
                     {group.error ? (
-                      <p className="text-xs text-text-secondary">{group.error}</p>
+                      <p className="mb-1.5 text-xs text-text-secondary">
+                        {group.error}
+                        {group.calendars.length
+                          ? '. What you ticked here before still counts, and can be changed once the list is back:'
+                          : ''}
+                      </p>
                     ) : group.calendars.length === 0 ? (
                       <p className="text-xs text-text-secondary">No calendars on this account.</p>
-                    ) : (
+                    ) : null}
+                    {group.calendars.length > 0 && (
                       <div className="space-y-1.5">
                         {group.calendars.map((c) => {
                           const key = pairKey(group.connectionId, c.id);
@@ -946,6 +988,7 @@ function CalendarCard({
                             <label key={key} className="flex items-center gap-2 text-sm">
                               <input
                                 type="checkbox"
+                                disabled={!!group.error}
                                 checked={selected.includes(key)}
                                 onChange={(e) => togglePair(key, e.target.checked)}
                               />
@@ -996,7 +1039,7 @@ function CalendarCard({
                   value={newCalAccount}
                   onChange={(e) => setNewCalAccount(e.target.value)}
                 >
-                  {(groups ?? []).map((g) => (
+                  {(groups ?? []).filter((g) => !g.error).map((g) => (
                     <option key={g.connectionId} value={g.connectionId}>
                       {g.email}
                       {g.isDefault ? ' (default)' : ''}
@@ -1266,6 +1309,7 @@ function HoursCard({
                   step={1800}
                   className={`${inputCls} appearance-none`}
                   value={draft[row.day].start}
+                  disabled={busy}
                   onChange={(e) => setDay(row.day, 'start', e.target.value)}
                   required
                 />
@@ -1278,6 +1322,7 @@ function HoursCard({
                   step={1800}
                   className={`${inputCls} appearance-none`}
                   value={draft[row.day].end}
+                  disabled={busy}
                   onChange={(e) => setDay(row.day, 'end', e.target.value)}
                   required
                 />

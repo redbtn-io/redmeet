@@ -217,6 +217,34 @@ export async function removeParticipantFromRoom(
 }
 
 /**
+ * Whoever the host removed stays out. The mint refuses them,
+ * and their own page leaves when it hears of the removal; this
+ * is for the page that comes back to the media server on its
+ * own and does not hear. Best effort: the host's room asks
+ * again a moment later.
+ */
+export async function keepRemovedOut(booking: Booking): Promise<void> {
+  const removed = booking.removedIdentities ?? [];
+  if (!removed.length || !booking.roomId) return;
+  try {
+    const svc = service();
+    for (const { identity } of await svc.listParticipants(booking.roomId)) {
+      if (!removed.includes(identity)) continue;
+      await svc.removeParticipant(booking.roomId, identity);
+      logMeetingEvent('moderation', {
+        bookingId: bookingIdOf(booking),
+        room: booking.roomId,
+        action: 'remove',
+        identity,
+        detail: 'came_back',
+      });
+    }
+  } catch {
+    // No room, or no media server to ask: nobody is in it.
+  }
+}
+
+/**
  * End the meeting for everyone (story 4.2.2). The booking's
  * room is marked closed FIRST, which ends the token window
  * with it (the mint reads roomStatus), and then the LiveKit

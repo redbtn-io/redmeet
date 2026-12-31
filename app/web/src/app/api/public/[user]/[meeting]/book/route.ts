@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { bookingInputSchema, parseTimeLabel } from '@redmeet/core';
 
 import { badRequest, notFound } from '@/lib/api-gate';
-import { BookingConflictError, bookingJson, createBooking } from '@/lib/bookings';
+import { BookingConflictError, bookingJson, bookingOfAttempt, createBooking } from '@/lib/bookings';
 import { getDb } from '@/lib/db';
 import { getHostBySlug } from '@/lib/hosts';
 import { plainWords } from '@/lib/plain-words';
@@ -52,6 +52,10 @@ export async function POST(
     return NextResponse.json({ booking: bookingJson(booking, type) }, { status: 201 });
   } catch (error) {
     if (error instanceof BookingConflictError) {
+      // What is in the way may be the guest's own booking, sent
+      // again because the answer to it got lost.
+      const own = await bookingOfAttempt(host, type, parsed.data);
+      if (own) return NextResponse.json({ booking: bookingJson(own, type) }, { status: 201 });
       return NextResponse.json({ error: error.message, code: 'slot_unavailable' }, { status: 409 });
     }
     throw error;

@@ -1,7 +1,8 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LocalVideoTrack, Room, RoomEvent } from 'livekit-client';
+import { DisconnectReason, LocalVideoTrack, Room, RoomEvent, type LocalTrack } from 'livekit-client';
 import { ChevronDown, Mic, MicOff, Sparkles, Video, VideoOff } from 'lucide-react';
 
 import {
@@ -15,12 +16,14 @@ import {
   loadDeviceMemory,
   saveDeviceMemory,
 } from '@/lib/device-memory';
+import { endMeeting, NOT_ENDED } from '@/lib/end-meeting';
 import {
   deviceFailureDetail,
   deviceFailureNotice,
   enableJoinDevice,
   errorNameOf,
   failureTypeForUncodedThrow,
+  MeetingDevices,
   type DeviceFailure,
   type JoinPhase,
 } from '@/lib/join-devices';
@@ -121,17 +124,24 @@ export interface JoinLobbyProps {
 type Screen = 'lobby' | 'connecting' | 'inroom' | 'left' | 'gone' | 'failed' | 'removed';
 type PreviewState = 'starting' | 'ready' | 'denied' | 'unavailable';
 type Admission = 'none' | 'waiting' | 'admitted' | 'denied';
+type BlurProcessor = Awaited<ReturnType<typeof createBlurProcessor>>;
 
-interface JoinInfo {
+/** True when it was ended, and when only its time is up and whoever is in it goes on. */
+const CLOSED = 'The room for this meeting has closed, so nobody can join it any more.';
+
+export interface JoinInfo {
   phase?: string;
   admissionState?: Admission;
   removed?: boolean;
+  ended?: boolean;
+  recording?: { status: string; startedAt: string | null };
 }
 
 export function JoinLobby(props: JoinLobbyProps) {
   const { bookingId, mode, guestToken, opensAt, closesAt, opensLabel, closesLabel } = props;
   const waitingRoom = mode === 'guest' && props.entryMode === 'waiting_room';
   const isInstant = props.kind === 'instant';
+  const router = useRouter();
   const [inviteCopied, setInviteCopied] = useState(false);
 
   /**
@@ -166,6 +176,9 @@ export function JoinLobby(props: JoinLobbyProps) {
   const [goneMessage, setGoneMessage] = useState('');
   const [full, setFull] = useState(false);
   const [failedMessage, setFailedMessage] = useState('');
+  /** The host's connection is gone, and the meeting goes on without them. */
+  const [goesOn, setGoesOn] = useState(false);
+  const [ending, setEnding] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [name, setName] = useState(props.initialName);
   const [roomNonce, setRoomNonce] = useState(0);
@@ -198,7 +211,14 @@ export function JoinLobby(props: JoinLobbyProps) {
   const previewTrackRef = useRef<LocalVideoTrack | null>(null);
   const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const levelAudioRef = useRef<{ ctx: AudioContext; raf: number } | null>(null);
+  // Counts the requests for a preview. An answer to an older
+  // one than the last is for nobody.
+  const previewRunRef = useRef(0);
   const roomRef = useRef<Room | null>(null);
+  const devicesRef = useRef<MeetingDevices<LocalTrack, BlurProcessor> | null>(null);
+  // Counts the joins, and moves on when one is over: what a
+  // join waited for can come long after the person has left.
+  const joinRunRef = useRef(0);
   const intentionalLeaveRef = useRef(false);
   const joinedReportedRef = useRef(false);
   const blockedReportedRef = useRef(false);
@@ -249,6 +269,7 @@ export function JoinLobby(props: JoinLobbyProps) {
   }, []);
 
   const stopPreview = useCallback(() => {
+    previewRunRef.current += 1;
     stopLevelMeter();
     const previewTrack = previewTrackRef.current;
     previewTrackRef.current = null;
@@ -299,8 +320,21 @@ export function JoinLobby(props: JoinLobbyProps) {
     }
   }, []);
 
+  /**
+   * Out of the meeting at once, from any step of the join and
+   * from the room itself. The caller has the words for it.
+   */
+  const quitRoom = useCallback(() => {
+    joinRunRef.current += 1;
+    devicesRef.current?.close();
+    devicesRef.current = null;
+    void roomRef.current?.disconnect().catch(() => undefined);
+    roomRef.current = null;
+  }, []);
+
   const acquirePreview = useCallback(async () => {
     stopPreview();
+    const run = previewRunRef.current;
     if (!camOn && !micOn) {
       setPreviewState('ready');
       return;
@@ -311,6 +345,10 @@ export function JoinLobby(props: JoinLobbyProps) {
         video: camOn ? (camId ? { deviceId: { exact: camId } } : true) : false,
         audio: micOn ? (micId ? { deviceId: { exact: micId } } : true) : false,
       });
+      if (previewRunRef.current !== run) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       previewStreamRef.current = stream;
       const videoTrack = stream.getVideoTracks()[0];
       if (videoTrack && previewVideoRef.current) {
@@ -322,8 +360,9 @@ export function JoinLobby(props: JoinLobbyProps) {
       }
       startLevelMeter(stream);
       await refreshDevices();
-      setPreviewState('ready');
+      if (previewRunRef.current === run) setPreviewState('ready');
     } catch (error) {
+      if (previewRunRef.current !== run) return;
       const name = (error as { name?: string })?.name ?? '';
       setPreviewState(name === 'NotFoundError' || name === 'OverconstrainedError' ? 'unavailable' : 'denied');
       // The browser blocked the preview, or there is no
@@ -415,10 +454,29 @@ export function JoinLobby(props: JoinLobbyProps) {
   useEffect(() => {
     return () => {
       stopPreview();
-      void roomRef.current?.disconnect().catch(() => undefined);
-      roomRef.current = null;
+      quitRoom();
     };
-  }, [stopPreview]);
+  }, [stopPreview, quitRoom]);
+
+  // When the room closes is what the server said as it made this
+  // page, and the host may have extended it since. So once that
+  // time is up, and after a meeting, the page is read again: the
+  // server says when it closes now, or that it has. Until then
+  // nobody is refused by the clock of their own computer, which
+  // may be ahead, and the page goes on being read. The clock is
+  // looked at in here: `timeIsUp` can turn in a render that React
+  // throws away, and an effect that waits for it then never runs.
+  const timeIsUp = Date.now() > new Date(closesAt).getTime();
+  useEffect(() => {
+    if (screen !== 'left' && screen !== 'lobby') return;
+    const readAgain = () => {
+      if (Date.now() > new Date(closesAt).getTime()) router.refresh();
+    };
+    if (screen === 'left') router.refresh();
+    else readAgain();
+    const timer = setInterval(readAgain, 3000);
+    return () => clearInterval(timer);
+  }, [router, screen, closesAt]);
 
   /**
    * The lobby's one read of the booking (Epic 2's join-info,
@@ -445,17 +503,19 @@ export function JoinLobby(props: JoinLobbyProps) {
    * The host's way to ask the same on the way out: was the
    * meeting ended somewhere else (their dashboard, another
    * tab), or did the connection die? No answer within a few
-   * seconds means the connection.
+   * seconds means the connection. Time being up is not the end
+   * for as long as somebody is still in it.
    */
-  const fetchHostPhase = useCallback(async (): Promise<string | null> => {
+  const fetchHostEnded = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch(`/api/v0/bookings/${bookingId}/waiting`, {
         signal: AbortSignal.timeout(5000),
       });
-      if (!res.ok) return null;
-      return ((await res.json()) as { phase?: string }).phase ?? null;
+      if (!res.ok) return false;
+      const now = (await res.json()) as { ended?: boolean; phase?: string; goesOn?: boolean };
+      return now.ended === true || (now.phase === 'closed' && now.goesOn === false);
     } catch {
-      return null;
+      return false;
     }
   }, [bookingId]);
 
@@ -497,7 +557,7 @@ export function JoinLobby(props: JoinLobbyProps) {
           return;
         }
         if (info.phase === 'closed' || info.phase === 'cancelled') {
-          setGoneMessage('This meeting has ended. The room has closed.');
+          setGoneMessage(CLOSED);
           setScreen('gone');
           return;
         }
@@ -532,7 +592,7 @@ export function JoinLobby(props: JoinLobbyProps) {
           return;
         }
         if (data.code === 'room_closed') {
-          setGoneMessage('This meeting has ended. The room has closed.');
+          setGoneMessage(CLOSED);
           setScreen('gone');
           return;
         }
@@ -601,8 +661,14 @@ export function JoinLobby(props: JoinLobbyProps) {
     // it is the media server, after it, it is not (the Nov
     // 20, 2026 fix, see lib/join-devices).
     let phase: JoinPhase = 'mint';
+    const run = ++joinRunRef.current;
+    // Asked after every wait: the person may have left, or the
+    // host may have ended it, and whoever did that has already
+    // put this right on the screen and closed the room.
+    const over = () => joinRunRef.current !== run;
     try {
       const minted = await mintToken();
+      if (over()) return;
       stopPreview();
       const room = new Room({
         videoCaptureDefaults: camId ? { deviceId: camId } : undefined,
@@ -611,6 +677,8 @@ export function JoinLobby(props: JoinLobbyProps) {
         dynacast: true,
       });
       roomRef.current = room;
+      const devices = new MeetingDevices<LocalTrack, BlurProcessor>(room.localParticipant);
+      devicesRef.current = devices;
       // The room component owns every in room event. The one
       // event owned here is the final disconnect: LiveKit
       // reconnects on its own through transient drops, so a
@@ -625,20 +693,31 @@ export function JoinLobby(props: JoinLobbyProps) {
       // we asked for (Leave) is none of these. Neither is a
       // connect that fails: it disconnects just before it
       // throws, and the catch below has the words for it.
-      room.on(RoomEvent.Disconnected, () => {
+      room.on(RoomEvent.Disconnected, (reason) => {
         if (phase === 'connect') return;
         if (roomRef.current !== room) return;
-        roomRef.current = null;
+        quitRoom();
         if (intentionalLeaveRef.current) return;
         if (screenRef.current !== 'inroom' && screenRef.current !== 'connecting') return;
+        if (mode === 'host' && reason === DisconnectReason.DUPLICATE_IDENTITY) {
+          setGoneMessage('This meeting is open in another tab.');
+          setScreen('gone');
+          return;
+        }
+        // The answer can take its time. Whoever has pressed Leave
+        // or End by then, or is back in the meeting, has the right
+        // words on the screen already.
+        const out = joinRunRef.current;
+        const late = () => joinRunRef.current !== out;
         if (mode === 'guest') {
           void (async () => {
             const info = await fetchJoinInfo();
+            if (late()) return;
             if (info?.removed) {
               setScreen('removed');
               return;
             }
-            if (info && (info.phase === 'closed' || info.phase === 'cancelled')) {
+            if (info?.ended) {
               setGoneMessage('The host ended this meeting. The room has closed.');
               setScreen('gone');
               return;
@@ -653,26 +732,26 @@ export function JoinLobby(props: JoinLobbyProps) {
           return;
         }
         void (async () => {
-          const phase = await fetchHostPhase();
-          // End pressed in this room disconnects it before that
-          // answer is back; onEnded has the words for it.
-          if (intentionalLeaveRef.current) return;
-          if (phase === 'closed' || phase === 'cancelled') {
-            setGoneMessage('This meeting was ended, and the room is closed for everyone.');
+          const hasEnded = await fetchHostEnded();
+          if (late()) return;
+          if (hasEnded) {
+            setGoneMessage('This meeting has ended, and the room is closed for everyone.');
             setScreen('gone');
             return;
           }
           joinedReportedRef.current = false;
           reportClientEvent('failure', 'livekit_unreachable');
           setFailedMessage(
-            'The connection to the meeting dropped and could not be restored.',
+            'The connection to the meeting dropped and could not be restored. The meeting goes on for everyone else until you end it.',
           );
+          setGoesOn(true);
           setScreen('failed');
         })();
       });
       phase = 'connect';
       await room.connect(minted.url, minted.token);
       phase = 'setup';
+      setGoesOn(false);
       if (speakerId) {
         try {
           await room.switchActiveDevice('audiooutput', speakerId);
@@ -681,6 +760,7 @@ export function JoinLobby(props: JoinLobbyProps) {
           // the system default keeps working.
         }
       }
+      if (over()) return;
       // Connected: the join has happened, and nothing from
       // here on may tear it down (the Nov 20, 2026 lesson: a
       // guest whose mic would not turn on was disconnected
@@ -692,7 +772,8 @@ export function JoinLobby(props: JoinLobbyProps) {
       // with that device off.
       const deviceFailures: DeviceFailure[] = [];
       if (useMic) {
-        const failure = await enableJoinDevice(room.localParticipant, 'mic');
+        const failure = await enableJoinDevice(devices, 'mic');
+        if (over()) return;
         if (failure) {
           deviceFailures.push(failure);
           reportClientEvent('failure', 'device_enable_failed', deviceFailureDetail(failure));
@@ -706,19 +787,20 @@ export function JoinLobby(props: JoinLobbyProps) {
         // not an unblurred room, if the processor cannot start.
         try {
           const processor = await createBlurProcessor();
-          await room.localParticipant.setCameraEnabled(true, { processor });
+          await devices.turnOn('camera', processor);
         } catch {
-          await room.localParticipant.setCameraEnabled(false).catch(() => undefined);
+          if (over()) return;
           saveBlurPreference(false);
           blurFailed = true;
         }
       } else if (useCam) {
-        const failure = await enableJoinDevice(room.localParticipant, 'camera');
+        const failure = await enableJoinDevice(devices, 'camera');
         if (failure) {
           deviceFailures.push(failure);
           reportClientEvent('failure', 'device_enable_failed', deviceFailureDetail(failure));
         }
       }
+      if (over()) return;
       const notices: string[] = [];
       const deviceNotice = deviceFailureNotice(deviceFailures);
       if (deviceNotice) notices.push(deviceNotice);
@@ -732,6 +814,7 @@ export function JoinLobby(props: JoinLobbyProps) {
       setScreen('inroom');
       reportJoinedOnce();
     } catch (error) {
+      if (over()) return;
       const code = (error as { code?: string })?.code ?? '';
       if (!code && failureTypeForUncodedThrow(phase) === 'post_connect_failed') {
         // Connected, then something in the setup threw that
@@ -748,8 +831,7 @@ export function JoinLobby(props: JoinLobbyProps) {
         reportJoinedOnce();
         return;
       }
-      void roomRef.current?.disconnect().catch(() => undefined);
-      roomRef.current = null;
+      quitRoom();
       if (code === 'room_full') {
         // Epic 5, story 5.1.3: every seat is taken. Its own
         // screen, because the next step (wait for a seat, or
@@ -763,7 +845,7 @@ export function JoinLobby(props: JoinLobbyProps) {
         );
         setScreen('gone');
       } else if (code === 'room_closed') {
-        setGoneMessage('This meeting has ended. The room has closed.');
+        setGoneMessage(CLOSED);
         setScreen('gone');
       } else if (code === 'booking_cancelled') {
         setGoneMessage('This meeting was cancelled, so there is no room to join.');
@@ -815,17 +897,32 @@ export function JoinLobby(props: JoinLobbyProps) {
     }
   }
 
-  async function leave() {
+  function ended() {
+    intentionalLeaveRef.current = true;
+    quitRoom();
+    setGoneMessage('You ended this meeting, and the room is closed for everyone.');
+    setScreen('gone');
+  }
+
+  /** From outside the room, when there is no way back in to end it there. */
+  async function endFromHere() {
+    if (!window.confirm('End the meeting for everyone? Everyone is disconnected and the room closes.')) return;
+    setEnding(true);
+    const why = await endMeeting(bookingId);
+    setEnding(false);
+    if (!why) return ended();
+    setFailedMessage(`${NOT_ENDED}. ${why} Until it ends, everyone in it can go on talking.`);
+  }
+
+  function leave() {
     intentionalLeaveRef.current = true;
     reportClientEvent('left');
     joinedReportedRef.current = false;
-    await roomRef.current?.disconnect().catch(() => undefined);
-    roomRef.current = null;
+    quitRoom();
     setScreen('left');
   }
 
   const notYetOpen = Date.now() < new Date(opensAt).getTime();
-  const alreadyClosed = Date.now() > new Date(closesAt).getTime();
 
   const deviceLabel = (d: MediaDeviceInfo, kind: string, i: number) =>
     d.label || `${kind} ${i + 1}`;
@@ -875,8 +972,9 @@ export function JoinLobby(props: JoinLobbyProps) {
       <div className="rounded-2xl border border-border bg-bg-secondary p-8" data-testid="join-left">
         <h1 className="text-2xl font-semibold">You left the meeting</h1>
         <p className="mt-2 text-sm text-text-secondary">
-          Your link still works. You can come back in any time until the room closes at{' '}
-          {closesLabel}.
+          {mode === 'host' && timeIsUp
+            ? 'The time for this meeting is up, but you can come back in for as long as somebody is in it.'
+            : `Your link still works. You can come back in any time until the room closes at ${closesLabel}.`}
         </p>
         <button
           type="button"
@@ -901,27 +999,40 @@ export function JoinLobby(props: JoinLobbyProps) {
     return (
       <div className="rounded-2xl border border-border bg-bg-secondary p-8" data-testid="join-failed">
         <h1 className="text-2xl font-semibold">{props.meetingName}</h1>
-        <p className="mt-2 text-sm text-text-secondary">{failedMessage}</p>
+        <p className="mt-2 text-sm text-text-secondary" role="status">{failedMessage}</p>
         <div className="mt-6 flex flex-wrap gap-2">
           <button
             type="button"
             data-testid="retry-button"
+            disabled={ending}
             onClick={() => void join()}
-            className="rounded-lg bg-[var(--primary-color)] px-5 py-2.5 text-sm font-medium text-white transition hover:opacity-90"
+            className="rounded-lg bg-[var(--primary-color)] px-5 py-2.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-50"
           >
             Try again
           </button>
           <button
             type="button"
+            disabled={ending}
             onClick={() => {
               applyRememberedDevices();
               setScreen('lobby');
               setPreviewNonce((n) => n + 1);
             }}
-            className="rounded-lg border border-border px-5 py-2.5 text-sm text-text-secondary transition hover:text-text-primary"
+            className="rounded-lg border border-border px-5 py-2.5 text-sm text-text-secondary transition hover:text-text-primary disabled:opacity-50"
           >
             Back to the lobby
           </button>
+          {goesOn && (
+            <button
+              type="button"
+              data-testid="failed-end-button"
+              disabled={ending}
+              onClick={() => void endFromHere()}
+              className="rounded-lg border border-border px-5 py-2.5 text-sm text-text-secondary transition hover:text-text-primary disabled:opacity-50"
+            >
+              {ending ? 'Ending...' : 'End meeting for everyone'}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -938,27 +1049,22 @@ export function JoinLobby(props: JoinLobbyProps) {
     );
   }
 
-  if (screen === 'inroom' && roomRef.current) {
+  if (screen === 'inroom' && roomRef.current && devicesRef.current) {
     return (
       <MeetingRoom
         key={roomNonce}
         room={roomRef.current}
+        devices={devicesRef.current}
         bookingId={bookingId}
         isHost={mode === 'host'}
-        guestToken={guestToken}
+        loadJoinInfo={fetchJoinInfo}
         inviteUrl={mode === 'host' ? (props.inviteUrl ?? null) : null}
         meetingName={props.meetingName}
         hostName={props.hostName}
         initialDevices={{ micId, camId, speakerId }}
         initialNotice={joinNotice}
-        onLeave={() => void leave()}
-        onEnded={() => {
-          intentionalLeaveRef.current = true;
-          void roomRef.current?.disconnect().catch(() => undefined);
-          roomRef.current = null;
-          setGoneMessage('You ended this meeting, and the room is closed for everyone.');
-          setScreen('gone');
-        }}
+        onLeave={leave}
+        onEnded={ended}
       />
     );
   }
@@ -969,11 +1075,7 @@ export function JoinLobby(props: JoinLobbyProps) {
   // under it on a phone. Device pickers fold away; most people
   // never need them.
   const previewLive = camOn && (previewState === 'ready' || previewState === 'starting');
-  const joinDisabledLabel = alreadyClosed
-    ? 'This meeting has ended'
-    : notYetOpen
-      ? `Room opens at ${opensLabel}`
-      : null;
+  const joinDisabledLabel = notYetOpen ? `Room opens at ${opensLabel}` : null;
   const primaryButton =
     'w-full rounded-full bg-[var(--primary-color)] px-6 py-3 text-sm font-semibold text-white transition hover:opacity-90 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50';
   const previewButton = (on: boolean) =>
@@ -1229,7 +1331,7 @@ export function JoinLobby(props: JoinLobbyProps) {
                 <button
                   type="button"
                   data-testid="ask-again-button"
-                  disabled={notYetOpen || alreadyClosed || !name.trim() || admissionBusy}
+                  disabled={notYetOpen || !name.trim() || admissionBusy}
                   onClick={() => void askToJoin()}
                   className={`mt-3 ${primaryButton}`}
                 >
@@ -1241,13 +1343,13 @@ export function JoinLobby(props: JoinLobbyProps) {
                 <button
                   type="button"
                   data-testid="ask-to-join-button"
-                  disabled={notYetOpen || alreadyClosed || !name.trim() || admissionBusy}
+                  disabled={notYetOpen || !name.trim() || admissionBusy}
                   onClick={() => void askToJoin()}
                   className={primaryButton}
                 >
                   {joinDisabledLabel ?? 'Ask to join'}
                 </button>
-                {!notYetOpen && !alreadyClosed && (
+                {!notYetOpen && (
                   <p className="mt-2 text-center text-xs text-text-secondary">
                     This meeting uses a waiting room. Ask to join, and {props.hostName} will let
                     you in.
@@ -1259,13 +1361,13 @@ export function JoinLobby(props: JoinLobbyProps) {
                 <button
                   type="button"
                   data-testid="join-button"
-                  disabled={notYetOpen || alreadyClosed || !name.trim()}
+                  disabled={notYetOpen || !name.trim()}
                   onClick={() => void join()}
                   className={primaryButton}
                 >
                   {joinDisabledLabel ?? 'Join meeting'}
                 </button>
-                {!notYetOpen && !alreadyClosed && (
+                {!notYetOpen && !timeIsUp && (
                   <p className="mt-2 text-center text-xs text-text-secondary">
                     {waitingRoom
                       ? `The host let you in. The room closes at ${closesLabel}.`

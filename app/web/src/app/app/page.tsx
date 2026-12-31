@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { endMeeting } from '@/lib/end-meeting';
 import { Card, IconCopy, IconExternal, PageHeader } from './ui';
 
 interface Host {
@@ -35,6 +36,10 @@ interface Booking {
   meetingName: string;
   calendarError: string | null;
   roomStatus?: string;
+  /** When the room closes: some time after the planned end, later if the host extended it. */
+  roomExpiresAt?: string | null;
+  /** That time is up, and somebody is still in it. */
+  goesOn?: boolean;
   guestJoinUrl?: string | null;
   recording?: {
     status: string;
@@ -174,14 +179,10 @@ export default function Dashboard() {
     setBusyId(b.id);
     setActionError(null);
     try {
-      const res = await fetch(`/api/v0/bookings/${b.id}/moderate`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'end' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setActionError(data.error ?? 'That did not work. Try again.');
+      const why = await endMeeting(b.id);
+      if (why) {
+        setActionError(`${b.meetingName} has not ended, and whoever is in it can go on talking. ${why}`);
+        return;
       }
       if (instantCreated?.id === b.id) setInstantCreated(null);
       await loadBookings();
@@ -416,11 +417,18 @@ export default function Dashboard() {
                   {dayBookings.map((b) => {
                     const start = new Date(b.start);
                     const end = new Date(b.end);
-                    // An instant meeting is over when its room is closed,
-                    // well before the end time it was made with.
+                    // A meeting that runs over can be joined until its room
+                    // closes, and by the host while somebody is still in it.
+                    // An instant one is over when its room is closed, well
+                    // before the end time it was made with.
+                    const overtime =
+                      end < new Date() &&
+                      b.roomStatus !== 'closed' &&
+                      (!!b.goesOn || (!!b.roomExpiresAt && new Date(b.roomExpiresAt) > new Date()));
                     const ended =
-                      end < new Date() || (b.kind === 'instant' && b.roomStatus === 'closed');
-                    const ongoing = start < new Date() && !ended;
+                      (end < new Date() && !overtime) ||
+                      (b.kind === 'instant' && b.roomStatus === 'closed');
+                    const ongoing = start < new Date() && !ended && !overtime;
                     return (
                       <div
                         key={b.id}
@@ -512,7 +520,7 @@ export default function Dashboard() {
                             >
                               Join meeting
                             </a>
-                            {b.guestJoinUrl && (
+                            {b.guestJoinUrl && !b.goesOn && (
                               <button
                                 onClick={() => {
                                   navigator.clipboard
@@ -543,7 +551,7 @@ export default function Dashboard() {
                               >
                                 {busyId === b.id ? 'Working...' : 'End meeting'}
                               </button>
-                            ) : (
+                            ) : overtime ? null : (
                               <>
                                 {(b.status === 'calendar_failed' ||
                                   b.status === 'pending_calendar') && (

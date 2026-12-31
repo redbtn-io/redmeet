@@ -29,7 +29,7 @@
  */
 import { createServer, type Server } from 'node:http';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const TEST_URI = process.env.TEST_MONGODB_URI;
 
@@ -146,7 +146,13 @@ async function startFakeLiveKit(): Promise<{ server: Server; url: string }> {
         send({});
         return;
       }
-      if (url.endsWith('/DeleteRoom') || url.endsWith('/RemoveParticipant')) {
+      if (url.endsWith('/RemoveParticipant')) {
+        const there = fakeParticipants.get(String(body.room)) ?? [];
+        fakeParticipants.set(String(body.room), there.filter((i) => i !== body.identity));
+        send({});
+        return;
+      }
+      if (url.endsWith('/DeleteRoom')) {
         send({});
         return;
       }
@@ -459,6 +465,25 @@ describe.skipIf(!TEST_URI)('instant meetings (Epic 8)', () => {
     expect(infoB.removed).toBe(false);
   });
 
+  it('a removed guest who is back in the room is put out again, and nobody else', async () => {
+    const meeting = await instant.createInstantMeeting(host, {});
+    const id = String(meeting._id);
+    const [ana, ben] = [`guest-${id}-${KEY_A}`, `guest-${id}-${KEY_B}`];
+    const me = rooms.hostIdentityFor(String(host._id));
+    expect((await hostCall(moderatePOST, id, { action: 'remove', identity: ana })).status).toBe(200);
+    fakeParticipants.set(meeting.roomId!, [me, ana, ben]);
+    // What the host's room does every few seconds.
+    const poll = await waitingGET(
+      new Request(`http://test.local/api/v0/bookings/${id}/waiting`, {
+        headers: { cookie: `red_session=${hostJwt}` },
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(poll.status).toBe(200);
+    await vi.waitFor(() => expect(fakeParticipants.get(meeting.roomId!)).toEqual([me, ben]));
+    fakeParticipants.delete(meeting.roomId!);
+  });
+
   it('waiting room admission is per guest on an instant meeting', async () => {
     const meeting = await instant.createInstantMeeting(host, { entryMode: 'waiting_room' });
     const id = String(meeting._id);
@@ -540,6 +565,28 @@ describe.skipIf(!TEST_URI)('instant meetings (Epic 8)', () => {
       phase: string;
     };
     expect(info.phase).toBe('closed');
+  });
+
+  it('past its time, the host gets in for as long as somebody is in it, and a guest does not', async () => {
+    const meeting = await instant.createInstantMeeting(host, {});
+    const id = String(meeting._id);
+    const guest = `guest-${id}-${KEY_A}`;
+    const guestAsks = () => guestMint(id, meeting.guestJoinToken!, `&g=${KEY_A}`);
+    expect((await guestAsks()).status).toBe(200);
+    await MeetBooking.updateOne({ _id: id }, { roomExpiresAt: new Date(Date.now() - 60 * 60 * 1000) });
+
+    fakeParticipants.set(meeting.roomId!, [guest]);
+    expect((await hostCall(hostTokenPOST, id)).status).toBe(200);
+    expect((await guestAsks()).status).toBe(410);
+
+    // A recorder is not a person.
+    fakeParticipants.set(meeting.roomId!, ['EG_recorder']);
+    expect((await hostCall(hostTokenPOST, id)).status).toBe(410);
+
+    fakeParticipants.set(meeting.roomId!, [guest]);
+    expect((await hostCall(moderatePOST, id, { action: 'end' })).status).toBe(200);
+    expect((await hostCall(hostTokenPOST, id)).status).toBe(410);
+    fakeParticipants.delete(meeting.roomId!);
   });
 
   it('host mute and end work on an instant meeting through the booked endpoints', async () => {
