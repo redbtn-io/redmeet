@@ -75,8 +75,8 @@ describe.skipIf(!ready)('after the planned end', () => {
     const closesAt = Date.now() + 15_000;
     const { id, room, guestLink } = await stage.booking(host, { ends: -MINUTE, closes: 15_000 });
     const page = await visit(guestLink);
-    await joins(page, room);
     await extend(id);
+    await joins(page, room);
     await timeUp(page, closesAt);
     await page.getByTestId('leave-button').click();
     await page.getByTestId('rejoin-button').click();
