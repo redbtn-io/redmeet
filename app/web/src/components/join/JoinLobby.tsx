@@ -490,17 +490,17 @@ export function JoinLobby(props: JoinLobbyProps) {
    * The host's way to ask the same on the way out: was the
    * meeting ended somewhere else (their dashboard, another
    * tab), or did the connection die? No answer within a few
-   * seconds means the connection.
+   * seconds means the connection. Time being up is not the end:
+   * nobody gets in any more, and whoever is in goes on talking.
    */
-  const fetchHostPhase = useCallback(async (): Promise<string | null> => {
+  const fetchHostEnded = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch(`/api/v0/bookings/${bookingId}/waiting`, {
         signal: AbortSignal.timeout(5000),
       });
-      if (!res.ok) return null;
-      return ((await res.json()) as { phase?: string }).phase ?? null;
+      return res.ok && ((await res.json()) as { ended?: boolean }).ended === true;
     } catch {
-      return null;
+      return false;
     }
   }, [bookingId]);
 
@@ -684,9 +684,15 @@ export function JoinLobby(props: JoinLobbyProps) {
         quitRoom();
         if (intentionalLeaveRef.current) return;
         if (screenRef.current !== 'inroom' && screenRef.current !== 'connecting') return;
+        // The answer can take its time. Whoever has pressed Leave
+        // or End by then, or is back in the meeting, has the right
+        // words on the screen already.
+        const out = joinRunRef.current;
+        const late = () => joinRunRef.current !== out;
         if (mode === 'guest') {
           void (async () => {
             const info = await fetchJoinInfo();
+            if (late()) return;
             if (info?.removed) {
               setScreen('removed');
               return;
@@ -706,11 +712,9 @@ export function JoinLobby(props: JoinLobbyProps) {
           return;
         }
         void (async () => {
-          const phase = await fetchHostPhase();
-          // End pressed in this room disconnects it before that
-          // answer is back; onEnded has the words for it.
-          if (intentionalLeaveRef.current) return;
-          if (phase === 'closed' || phase === 'cancelled') {
+          const hasEnded = await fetchHostEnded();
+          if (late()) return;
+          if (hasEnded) {
             setGoneMessage('This meeting was ended, and the room is closed for everyone.');
             setScreen('gone');
             return;
@@ -819,6 +823,11 @@ export function JoinLobby(props: JoinLobbyProps) {
           } the host about another time.`,
         );
         setScreen('gone');
+      } else if (code === 'room_closed' && goesOn && !(await fetchHostEnded())) {
+        setFailedMessage(
+          'The time for this meeting is up, so there is no way back in. Whoever is in the meeting can go on talking until you end it.',
+        );
+        setScreen('failed');
       } else if (code === 'room_closed') {
         setGoneMessage('This meeting has ended. The room has closed.');
         setScreen('gone');

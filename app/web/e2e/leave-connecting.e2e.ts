@@ -324,6 +324,33 @@ describe.skipIf(!ready)('leaving while connecting', () => {
     await page.context().close();
   });
 
+  it('back in the meeting, while the page still asks why it was put out before', async () => {
+    const { page, room } = await lobby();
+    const scene = { stage, page };
+    const joinWithBoth = async () => {
+      await previewOn(page);
+      await page.getByTestId('join-button').click();
+      await page.getByTestId('meeting-room').waitFor();
+      await until('both devices in the room', async () => [...(await stage.inRoom(room)).values()].join() === '2');
+    };
+    await joinWithBoth();
+    const [identity] = [...(await stage.inRoom(room)).keys()];
+    await holdRequests(/\/join-info/)(scene);
+    await stage.liveKit.removeParticipant(room, identity!);
+    await until('both devices off', async () => (await devicesOn(page)).length === 0);
+    await page.getByTestId('leave-button').click();
+    await page.getByTestId('rejoin-button').click();
+    await joinWithBoth();
+    await letRequestsGo(scene);
+    await pause(3000);
+    // In the meeting with both devices on, the page has to show the meeting.
+    expect((await stage.inRoom(room)).size).toBe(1);
+    expect(await page.getByTestId('meeting-room').isVisible()).toBe(true);
+    await page.getByTestId('leave-button').click();
+    await expectGone(page, room);
+    await page.context().close();
+  });
+
   it('shares a screen, when nobody leaves', async () => {
     const { page, room } = await lobby();
     await page.getByTestId('join-button').click();
