@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { endMeeting } from '@/lib/end-meeting';
 import { Card, IconCopy, IconExternal, PageHeader } from './ui';
 
 interface Host {
@@ -176,14 +177,10 @@ export default function Dashboard() {
     setBusyId(b.id);
     setActionError(null);
     try {
-      const res = await fetch(`/api/v0/bookings/${b.id}/moderate`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'end' }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setActionError(data.error ?? 'That did not work. Try again.');
+      const why = await endMeeting(b.id);
+      if (why) {
+        setActionError(`${b.meetingName} has not ended, and whoever is in it can go on talking. ${why}`);
+        return;
       }
       if (instantCreated?.id === b.id) setInstantCreated(null);
       await loadBookings();

@@ -16,6 +16,7 @@ import {
   loadDeviceMemory,
   saveDeviceMemory,
 } from '@/lib/device-memory';
+import { endMeeting, NOT_ENDED } from '@/lib/end-meeting';
 import {
   deviceFailureDetail,
   deviceFailureNotice,
@@ -172,6 +173,9 @@ export function JoinLobby(props: JoinLobbyProps) {
   const [goneMessage, setGoneMessage] = useState('');
   const [full, setFull] = useState(false);
   const [failedMessage, setFailedMessage] = useState('');
+  /** The host's connection is gone, and the meeting goes on without them. */
+  const [goesOn, setGoesOn] = useState(false);
+  const [ending, setEnding] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
   const [name, setName] = useState(props.initialName);
   const [roomNonce, setRoomNonce] = useState(0);
@@ -714,8 +718,9 @@ export function JoinLobby(props: JoinLobbyProps) {
           joinedReportedRef.current = false;
           reportClientEvent('failure', 'livekit_unreachable');
           setFailedMessage(
-            'The connection to the meeting dropped and could not be restored.',
+            'The connection to the meeting dropped and could not be restored. The meeting goes on for everyone else until you end it.',
           );
+          setGoesOn(true);
           setScreen('failed');
         })();
       });
@@ -867,6 +872,22 @@ export function JoinLobby(props: JoinLobbyProps) {
     }
   }
 
+  function ended() {
+    intentionalLeaveRef.current = true;
+    quitRoom();
+    setGoneMessage('You ended this meeting, and the room is closed for everyone.');
+    setScreen('gone');
+  }
+
+  /** From outside the room, when there is no way back in to end it there. */
+  async function endFromHere() {
+    setEnding(true);
+    const why = await endMeeting(bookingId);
+    setEnding(false);
+    if (!why) return ended();
+    setFailedMessage(`${NOT_ENDED}. ${why} Until it ends, everyone in it can go on talking.`);
+  }
+
   function leave() {
     intentionalLeaveRef.current = true;
     reportClientEvent('left');
@@ -951,7 +972,7 @@ export function JoinLobby(props: JoinLobbyProps) {
     return (
       <div className="rounded-2xl border border-border bg-bg-secondary p-8" data-testid="join-failed">
         <h1 className="text-2xl font-semibold">{props.meetingName}</h1>
-        <p className="mt-2 text-sm text-text-secondary">{failedMessage}</p>
+        <p className="mt-2 text-sm text-text-secondary" role="status">{failedMessage}</p>
         <div className="mt-6 flex flex-wrap gap-2">
           <button
             type="button"
@@ -972,6 +993,17 @@ export function JoinLobby(props: JoinLobbyProps) {
           >
             Back to the lobby
           </button>
+          {goesOn && (
+            <button
+              type="button"
+              data-testid="failed-end-button"
+              disabled={ending}
+              onClick={() => void endFromHere()}
+              className="rounded-lg border border-border px-5 py-2.5 text-sm text-text-secondary transition hover:text-text-primary disabled:opacity-50"
+            >
+              {ending ? 'Ending...' : 'End meeting for everyone'}
+            </button>
+          )}
         </div>
       </div>
     );
@@ -1003,12 +1035,7 @@ export function JoinLobby(props: JoinLobbyProps) {
         initialDevices={{ micId, camId, speakerId }}
         initialNotice={joinNotice}
         onLeave={leave}
-        onEnded={() => {
-          intentionalLeaveRef.current = true;
-          quitRoom();
-          setGoneMessage('You ended this meeting, and the room is closed for everyone.');
-          setScreen('gone');
-        }}
+        onEnded={ended}
       />
     );
   }

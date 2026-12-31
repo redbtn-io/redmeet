@@ -40,6 +40,7 @@ import {
   saveBlurPreference,
 } from '@/lib/background-blur';
 import { saveDeviceMemory, type DeviceMemory } from '@/lib/device-memory';
+import { endMeeting, NOT_ENDED } from '@/lib/end-meeting';
 import type { JoinDevice, MeetingDevices } from '@/lib/join-devices';
 import {
   colorForIdentity,
@@ -453,6 +454,9 @@ export function MeetingRoom(props: MeetingRoomProps) {
   const [hostMuted, setHostMuted] = useState(false);
   const [confirmMuteAll, setConfirmMuteAll] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  const [ending, setEnding] = useState(false);
+  /** Why the meeting has not ended, when the host asked for it. */
+  const [notEnded, setNotEnded] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   // Who is waiting to be let in. A booked meeting has at most
   // one (identity null: the decision needs none); an instant
@@ -897,7 +901,7 @@ export function MeetingRoom(props: MeetingRoomProps) {
    */
   const moderate = useCallback(
     async (
-      action: 'mute' | 'mute_all' | 'remove' | 'end' | 'admit' | 'deny',
+      action: 'mute' | 'mute_all' | 'remove' | 'admit' | 'deny',
       identity?: string,
     ): Promise<Record<string, unknown> | null> => {
       try {
@@ -1115,11 +1119,14 @@ export function MeetingRoom(props: MeetingRoomProps) {
     }
   }
 
-  async function endMeeting() {
-    const data = await moderate('end');
-    setConfirmEnd(false);
-    if (!data) return;
-    props.onEnded();
+  /** The question stays, or comes back, until the meeting has ended. */
+  async function end() {
+    setEnding(true);
+    const why = await endMeeting(props.bookingId);
+    if (!why) return props.onEnded();
+    setEnding(false);
+    setNotEnded(why);
+    setConfirmEnd(true);
   }
 
   const roleFor = (tile: TileView): string =>
@@ -2065,12 +2072,20 @@ export function MeetingRoom(props: MeetingRoomProps) {
       )}
       {confirmEnd && (
         <ConfirmDialog
-          title="End the meeting for everyone?"
-          body="Everyone is disconnected and the room closes."
-          confirmLabel="End meeting"
+          title={notEnded ? NOT_ENDED : 'End the meeting for everyone?'}
+          body={
+            notEnded
+              ? `${notEnded} Until it ends, everyone in it can go on talking.`
+              : 'Everyone is disconnected and the room closes.'
+          }
+          confirmLabel={ending ? 'Ending...' : notEnded ? 'Try again' : 'End meeting'}
           confirmTestId="end-meeting-confirm"
-          onConfirm={() => void endMeeting()}
-          onCancel={() => setConfirmEnd(false)}
+          busy={ending}
+          onConfirm={() => void end()}
+          onCancel={() => {
+            setConfirmEnd(false);
+            setNotEnded(null);
+          }}
         />
       )}
 
