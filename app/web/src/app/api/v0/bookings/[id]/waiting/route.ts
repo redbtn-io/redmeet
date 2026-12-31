@@ -6,7 +6,7 @@ import { ensureHost } from '@/lib/hosts';
 import { resolveMeetingSettings } from '@/lib/meeting-settings';
 import { keepRemovedOut } from '@/lib/moderation';
 import { recordingStateFor } from '@/lib/recording';
-import { roomClosesAt, roomExtensionsLeft, roomPhase } from '@/lib/rooms';
+import { goesOn, roomClosesAt, roomExtensionsLeft, roomPhase } from '@/lib/rooms';
 import { MeetBooking } from '@/models/meet-booking';
 
 export const dynamic = 'force-dynamic';
@@ -42,6 +42,8 @@ export async function GET(
     // The same as in the guest's join-info: over, whatever the
     // clock says.
     ended: booking.roomStatus === 'closed',
+    // Its time is up, and somebody is still in it.
+    goesOn: await goesOn(booking),
     // Epic 6: the recording state rides the poll the host's
     // room already makes, so the host's indicator and the
     // start announcement are server driven like the guest's.

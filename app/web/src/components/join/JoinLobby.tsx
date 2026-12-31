@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LocalVideoTrack, Room, RoomEvent, type LocalTrack } from 'livekit-client';
+import { DisconnectReason, LocalVideoTrack, Room, RoomEvent, type LocalTrack } from 'livekit-client';
 import { ChevronDown, Mic, MicOff, Sparkles, Video, VideoOff } from 'lucide-react';
 
 import {
@@ -125,6 +125,9 @@ type Screen = 'lobby' | 'connecting' | 'inroom' | 'left' | 'gone' | 'failed' | '
 type PreviewState = 'starting' | 'ready' | 'denied' | 'unavailable';
 type Admission = 'none' | 'waiting' | 'admitted' | 'denied';
 type BlurProcessor = Awaited<ReturnType<typeof createBlurProcessor>>;
+
+/** True when it was ended, and when only its time is up and whoever is in it goes on. */
+const CLOSED = 'The room for this meeting has closed, so nobody can join it any more.';
 
 export interface JoinInfo {
   phase?: string;
@@ -459,11 +462,21 @@ export function JoinLobby(props: JoinLobbyProps) {
   // page, and the host may have extended it since. So once that
   // time is up, and after a meeting, the page is read again: the
   // server says when it closes now, or that it has. Until then
-  // nobody is refused by the clock of their own computer.
+  // nobody is refused by the clock of their own computer, which
+  // may be ahead, and the page goes on being read. The clock is
+  // looked at in here: `timeIsUp` can turn in a render that React
+  // throws away, and an effect that waits for it then never runs.
   const timeIsUp = Date.now() > new Date(closesAt).getTime();
   useEffect(() => {
-    if (screen === 'left' || (screen === 'lobby' && timeIsUp)) router.refresh();
-  }, [router, screen, timeIsUp, closesAt]);
+    if (screen !== 'left' && screen !== 'lobby') return;
+    const readAgain = () => {
+      if (Date.now() > new Date(closesAt).getTime()) router.refresh();
+    };
+    if (screen === 'left') router.refresh();
+    else readAgain();
+    const timer = setInterval(readAgain, 3000);
+    return () => clearInterval(timer);
+  }, [router, screen, closesAt]);
 
   /**
    * The lobby's one read of the booking (Epic 2's join-info,
@@ -490,15 +503,17 @@ export function JoinLobby(props: JoinLobbyProps) {
    * The host's way to ask the same on the way out: was the
    * meeting ended somewhere else (their dashboard, another
    * tab), or did the connection die? No answer within a few
-   * seconds means the connection. Time being up is not the end:
-   * nobody gets in any more, and whoever is in goes on talking.
+   * seconds means the connection. Time being up is not the end
+   * for as long as somebody is still in it.
    */
   const fetchHostEnded = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch(`/api/v0/bookings/${bookingId}/waiting`, {
         signal: AbortSignal.timeout(5000),
       });
-      return res.ok && ((await res.json()) as { ended?: boolean }).ended === true;
+      if (!res.ok) return false;
+      const now = (await res.json()) as { ended?: boolean; phase?: string; goesOn?: boolean };
+      return now.ended === true || (now.phase === 'closed' && now.goesOn === false);
     } catch {
       return false;
     }
@@ -542,7 +557,7 @@ export function JoinLobby(props: JoinLobbyProps) {
           return;
         }
         if (info.phase === 'closed' || info.phase === 'cancelled') {
-          setGoneMessage('This meeting has ended. The room has closed.');
+          setGoneMessage(CLOSED);
           setScreen('gone');
           return;
         }
@@ -577,7 +592,7 @@ export function JoinLobby(props: JoinLobbyProps) {
           return;
         }
         if (data.code === 'room_closed') {
-          setGoneMessage('This meeting has ended. The room has closed.');
+          setGoneMessage(CLOSED);
           setScreen('gone');
           return;
         }
@@ -678,12 +693,17 @@ export function JoinLobby(props: JoinLobbyProps) {
       // we asked for (Leave) is none of these. Neither is a
       // connect that fails: it disconnects just before it
       // throws, and the catch below has the words for it.
-      room.on(RoomEvent.Disconnected, () => {
+      room.on(RoomEvent.Disconnected, (reason) => {
         if (phase === 'connect') return;
         if (roomRef.current !== room) return;
         quitRoom();
         if (intentionalLeaveRef.current) return;
         if (screenRef.current !== 'inroom' && screenRef.current !== 'connecting') return;
+        if (mode === 'host' && reason === DisconnectReason.DUPLICATE_IDENTITY) {
+          setGoneMessage('This meeting is open in another tab.');
+          setScreen('gone');
+          return;
+        }
         // The answer can take its time. Whoever has pressed Leave
         // or End by then, or is back in the meeting, has the right
         // words on the screen already.
@@ -697,7 +717,7 @@ export function JoinLobby(props: JoinLobbyProps) {
               setScreen('removed');
               return;
             }
-            if (info && (info.phase === 'closed' || info.phase === 'cancelled')) {
+            if (info?.ended) {
               setGoneMessage('The host ended this meeting. The room has closed.');
               setScreen('gone');
               return;
@@ -715,7 +735,7 @@ export function JoinLobby(props: JoinLobbyProps) {
           const hasEnded = await fetchHostEnded();
           if (late()) return;
           if (hasEnded) {
-            setGoneMessage('This meeting was ended, and the room is closed for everyone.');
+            setGoneMessage('This meeting has ended, and the room is closed for everyone.');
             setScreen('gone');
             return;
           }
@@ -731,6 +751,7 @@ export function JoinLobby(props: JoinLobbyProps) {
       phase = 'connect';
       await room.connect(minted.url, minted.token);
       phase = 'setup';
+      setGoesOn(false);
       if (speakerId) {
         try {
           await room.switchActiveDevice('audiooutput', speakerId);
@@ -823,13 +844,8 @@ export function JoinLobby(props: JoinLobbyProps) {
           } the host about another time.`,
         );
         setScreen('gone');
-      } else if (code === 'room_closed' && goesOn && !(await fetchHostEnded())) {
-        setFailedMessage(
-          'The time for this meeting is up, so there is no way back in. Whoever is in the meeting can go on talking until you end it.',
-        );
-        setScreen('failed');
       } else if (code === 'room_closed') {
-        setGoneMessage('This meeting has ended. The room has closed.');
+        setGoneMessage(CLOSED);
         setScreen('gone');
       } else if (code === 'booking_cancelled') {
         setGoneMessage('This meeting was cancelled, so there is no room to join.');
@@ -890,6 +906,7 @@ export function JoinLobby(props: JoinLobbyProps) {
 
   /** From outside the room, when there is no way back in to end it there. */
   async function endFromHere() {
+    if (!window.confirm('End the meeting for everyone? Everyone is disconnected and the room closes.')) return;
     setEnding(true);
     const why = await endMeeting(bookingId);
     setEnding(false);
@@ -955,8 +972,9 @@ export function JoinLobby(props: JoinLobbyProps) {
       <div className="rounded-2xl border border-border bg-bg-secondary p-8" data-testid="join-left">
         <h1 className="text-2xl font-semibold">You left the meeting</h1>
         <p className="mt-2 text-sm text-text-secondary">
-          Your link still works. You can come back in any time until the room closes at{' '}
-          {closesLabel}.
+          {mode === 'host' && timeIsUp
+            ? 'The time for this meeting is up, but you can come back in for as long as somebody is in it.'
+            : `Your link still works. You can come back in any time until the room closes at ${closesLabel}.`}
         </p>
         <button
           type="button"
@@ -986,19 +1004,21 @@ export function JoinLobby(props: JoinLobbyProps) {
           <button
             type="button"
             data-testid="retry-button"
+            disabled={ending}
             onClick={() => void join()}
-            className="rounded-lg bg-[var(--primary-color)] px-5 py-2.5 text-sm font-medium text-white transition hover:opacity-90"
+            className="rounded-lg bg-[var(--primary-color)] px-5 py-2.5 text-sm font-medium text-white transition hover:opacity-90 disabled:opacity-50"
           >
             Try again
           </button>
           <button
             type="button"
+            disabled={ending}
             onClick={() => {
               applyRememberedDevices();
               setScreen('lobby');
               setPreviewNonce((n) => n + 1);
             }}
-            className="rounded-lg border border-border px-5 py-2.5 text-sm text-text-secondary transition hover:text-text-primary"
+            className="rounded-lg border border-border px-5 py-2.5 text-sm text-text-secondary transition hover:text-text-primary disabled:opacity-50"
           >
             Back to the lobby
           </button>

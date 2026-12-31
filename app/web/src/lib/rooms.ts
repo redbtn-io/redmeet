@@ -36,6 +36,8 @@ import type { MeetTypeDoc } from '@/models/meet-type';
  *     lib/meeting-settings.ts and copied onto the booking), and
  *     both are enforced here, at mint time: no token is minted
  *     outside the window, and LiveKit itself needs no schedule.
+ *     Only the host can come back past it, while people are
+ *     still in the room (`goesOn`).
  *   - An empty room stays open until expiry, so a dropped guest
  *     rejoins with the same link. Nothing closes a room early
  *     except host end (Epic 4) or cancellation.
@@ -246,6 +248,29 @@ export function roomPhase(
   return 'open';
 }
 
+/**
+ * Whether the meeting goes on past its time: the host has not
+ * ended it, and somebody is still in the room. Guests get in no
+ * more by then; the host can always come back and end it.
+ */
+export async function goesOn(
+  booking: Parameters<typeof roomPhase>[0] & Pick<MeetBookingDoc, 'roomId'>,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const config = getLiveKitConfig();
+  if (!config || !booking.roomId) return false;
+  // Live is a room somebody got a token for and nobody has ended.
+  if (booking.roomStatus !== 'live' || roomPhase(booking, now) !== 'closed') return false;
+  try {
+    const inside = await roomService(config).listParticipants(booking.roomId);
+    // A recorder is in the room too, and is nobody.
+    return inside.some(({ identity }) => /^(host|guest)-/.test(identity));
+  } catch (error) {
+    // Without an answer nobody can say that it is over.
+    return !isRoomNotFoundError(error);
+  }
+}
+
 /** The room name for a booking. Unique per booking, stable for its life. */
 export function roomNameFor(bookingId: string): string {
   return `redmeet-${bookingId}`;
@@ -438,7 +463,7 @@ export async function mintRoomTokenForBooking(
   const opensAt = roomOpensAt(booking);
   const closesAt = roomClosesAt(booking);
   const phase = roomPhase(booking, now);
-  if (phase !== 'open') {
+  if (phase !== 'open' && !(role === 'host' && (await goesOn(booking, now)))) {
     logJoinFailure(phase === 'not_open' ? 'room_not_open' : 'room_closed', {
       bookingId,
       room: booking.roomId,

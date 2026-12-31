@@ -54,7 +54,7 @@ export async function POST(
     if (error instanceof BookingConflictError) {
       // What is in the way may be the guest's own booking, sent
       // again because the answer to it got lost.
-      const own = await bookingOfAttempt(host, parsed.data);
+      const own = await bookingOfAttempt(host, type, parsed.data);
       if (own) return NextResponse.json({ booking: bookingJson(own, type) }, { status: 201 });
       return NextResponse.json({ error: error.message, code: 'slot_unavailable' }, { status: 409 });
     }

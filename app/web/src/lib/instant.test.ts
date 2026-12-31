@@ -567,6 +567,28 @@ describe.skipIf(!TEST_URI)('instant meetings (Epic 8)', () => {
     expect(info.phase).toBe('closed');
   });
 
+  it('past its time, the host gets in for as long as somebody is in it, and a guest does not', async () => {
+    const meeting = await instant.createInstantMeeting(host, {});
+    const id = String(meeting._id);
+    const guest = `guest-${id}-${KEY_A}`;
+    const guestAsks = () => guestMint(id, meeting.guestJoinToken!, `&g=${KEY_A}`);
+    expect((await guestAsks()).status).toBe(200);
+    await MeetBooking.updateOne({ _id: id }, { roomExpiresAt: new Date(Date.now() - 60 * 60 * 1000) });
+
+    fakeParticipants.set(meeting.roomId!, [guest]);
+    expect((await hostCall(hostTokenPOST, id)).status).toBe(200);
+    expect((await guestAsks()).status).toBe(410);
+
+    // A recorder is not a person.
+    fakeParticipants.set(meeting.roomId!, ['EG_recorder']);
+    expect((await hostCall(hostTokenPOST, id)).status).toBe(410);
+
+    fakeParticipants.set(meeting.roomId!, [guest]);
+    expect((await hostCall(moderatePOST, id, { action: 'end' })).status).toBe(200);
+    expect((await hostCall(hostTokenPOST, id)).status).toBe(410);
+    fakeParticipants.delete(meeting.roomId!);
+  });
+
   it('host mute and end work on an instant meeting through the booked endpoints', async () => {
     const meeting = await instant.createInstantMeeting(host, {});
     const id = String(meeting._id);

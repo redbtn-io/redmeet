@@ -122,11 +122,25 @@ describe.skipIf(!TEST_URI)('saving calendars', () => {
     });
   });
 
-  it('takes nothing new for it, and then changes nothing at all', async () => {
-    const before = await stored();
-    const res = await save([WORK, HOME, { connectionId: 'c-home', calendarId: 'Sport' }], WORK);
-    expect(res.status).toBe(502);
-    expect(await stored()).toEqual(before);
+  it.each([
+    { what: 'something new is ticked there', home: [HOME, { connectionId: 'c-home', calendarId: 'Sport' }] },
+    { what: 'nothing is ticked there any more', home: [] },
+  ])('changes nothing there, and saves the rest, when $what', async ({ home }) => {
+    const res = await save([{ connectionId: 'c-work', calendarId: 'Team' }, ...home], HOME);
+    expect(res.status).toBe(200);
+    expect(await stored()).toMatchObject({
+      calendars: [
+        ['c-work', 'Team', 'work@example.com', 'Team'],
+        ['c-home', 'Family', 'home@example.com', 'The family'],
+      ],
+      target: HOME,
+    });
+  });
+
+  it('takes away all that is unticked on an account that can be read', async () => {
+    gateway.accounts[1] = { ...gateway.accounts[1]!, broken: false };
+    expect((await save([WORK], WORK)).status).toBe(200);
+    expect((await stored()).calendars.map(([, id]) => id)).toEqual(['Office']);
   });
 
   it('refuses an account that is no longer linked, stored or not', async () => {

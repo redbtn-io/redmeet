@@ -32,6 +32,12 @@ describe.skipIf(!ready)('booking', () => {
     return MeetBooking.find({ hostId: host._id }).lean();
   }
 
+  async function pickAndType(page: Page) {
+    await page.locator('#time-picker button', { hasText: /^\d+:\d\d/ }).first().click();
+    await page.getByLabel('Name').fill('Gwen Guest');
+    await page.getByLabel('Email').fill('gwen@example.com');
+  }
+
   /** A guest who has picked the first time of a day, and typed their name and address. */
   async function guest(host: Host) {
     const context = await stage.context();
@@ -45,9 +51,7 @@ describe.skipIf(!ready)('booking', () => {
       .locator('button.available-date:not(.off-month-date)')
       .getByText(String(Number(date.slice(8))), { exact: true })
       .click();
-    await page.locator('#time-picker button', { hasText: /^\d+:\d\d/ }).first().click();
-    await page.getByLabel('Name').fill('Gwen Guest');
-    await page.getByLabel('Email').fill('gwen@example.com');
+    await pickAndType(page);
     return page;
   }
   const submit = (page: Page) => page.getByRole('button', { name: /^Schedule for/ }).click();
@@ -73,6 +77,8 @@ describe.skipIf(!ready)('booking', () => {
       expect(await page.getByRole('link', { name: 'View your booking' }).getAttribute('href')).toBe(
         `/booked/${booking!._id}`,
       );
+      await page.goto(`${stage.url}/booked/${booking!._id}`);
+      await page.getByText('because the host calendar is not connected').waitFor();
     });
 
     it('sent again while the first is still being written to the calendar', async () => {
@@ -102,6 +108,31 @@ describe.skipIf(!ready)('booking', () => {
       expect(stage.calendars.events.length - before).toBe(1);
     });
 
+    it('sent again while the first takes very long: says no more than that the invite is not out yet', async () => {
+      const { host } = await stage.host();
+      await stage.connectCalendars(host, calendar, [[0, 'Office']]);
+      const page = await guest(host);
+      let written = () => {};
+      stage.calendars.writing = new Promise<void>((go) => (written = go));
+      let lost = 0;
+      await page.route(/\/book$/, async (route) => {
+        if (lost++) return route.continue();
+        void route.fetch().catch(() => undefined);
+        await until('the booking', async () => (await bookings(host)).length === 1);
+        await route.abort();
+      });
+      await submit(page);
+      await page.getByText('Could not reach the server').waitFor();
+      await submit(page);
+      await page.getByText(/^Your request is in for/).waitFor();
+      expect(await page.getByText('The calendar invite has not gone out yet').count()).toBe(1);
+      await page.getByRole('link', { name: 'View your booking' }).click();
+      await page.getByText('The calendar invite has not gone out yet').waitFor();
+      expect(await page.getByText('not connected').count()).toBe(0);
+      written();
+      await until('the invite', async () => (await bookings(host))[0]?.status === 'confirmed');
+    });
+
     it('sent again after somebody else took the time, says so', async () => {
       const { host } = await stage.host();
       const [slow, quick] = [await guest(host), await guest(host)];
@@ -116,6 +147,21 @@ describe.skipIf(!ready)('booking', () => {
       await slow.getByText('That time was just taken').waitFor();
       expect((await bookings(host)).map((b) => b.guestName)).toEqual(['Quinn Quick']);
     });
+  });
+
+  it('booked, and then the same once more: that is another booking, and the time is taken', async () => {
+    const { host } = await stage.host();
+    const page = await guest(host);
+    // The times are read again after a booking. Until they are here the old ones can be picked.
+    await page.route(/\/availability/, () => undefined);
+    await submit(page);
+    await page.getByText(/^Your booking is in for/).waitFor();
+    await page.getByRole('button', { name: 'Close' }).click();
+    await pickAndType(page);
+    await submit(page);
+    await page.getByText(/^(Your booking is in for|That time was just taken)/).waitFor();
+    expect(await page.getByText('That time was just taken').count()).toBe(1);
+    expect(await bookings(host)).toHaveLength(1);
   });
 
   it.each([

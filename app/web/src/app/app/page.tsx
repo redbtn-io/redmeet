@@ -38,6 +38,8 @@ interface Booking {
   roomStatus?: string;
   /** When the room closes: some time after the planned end, later if the host extended it. */
   roomExpiresAt?: string | null;
+  /** That time is up, and somebody is still in it. */
+  goesOn?: boolean;
   guestJoinUrl?: string | null;
   recording?: {
     status: string;
@@ -416,13 +418,13 @@ export default function Dashboard() {
                     const start = new Date(b.start);
                     const end = new Date(b.end);
                     // A meeting that runs over can be joined until its room
-                    // closes. An instant one is over when its room is closed,
-                    // well before the end time it was made with.
+                    // closes, and by the host while somebody is still in it.
+                    // An instant one is over when its room is closed, well
+                    // before the end time it was made with.
                     const overtime =
                       end < new Date() &&
                       b.roomStatus !== 'closed' &&
-                      !!b.roomExpiresAt &&
-                      new Date(b.roomExpiresAt) > new Date();
+                      (!!b.goesOn || (!!b.roomExpiresAt && new Date(b.roomExpiresAt) > new Date()));
                     const ended =
                       (end < new Date() && !overtime) ||
                       (b.kind === 'instant' && b.roomStatus === 'closed');
@@ -518,7 +520,7 @@ export default function Dashboard() {
                             >
                               Join meeting
                             </a>
-                            {b.guestJoinUrl && (
+                            {b.guestJoinUrl && !b.goesOn && (
                               <button
                                 onClick={() => {
                                   navigator.clipboard

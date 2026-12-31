@@ -10,6 +10,7 @@ import { JoinLobby } from '@/components/join/JoinLobby';
 import { getDb } from '@/lib/db';
 import { logJoinFailure } from '@/lib/join-events';
 import {
+  goesOn,
   guestIdentityFor,
   guestJoinUrlFor,
   roomClosesAt,
@@ -163,12 +164,17 @@ export default async function JoinPage({
       </Shell>
     );
   }
-  if (phase === 'closed') {
+  const goingOn = phase === 'closed' && (await goesOn(booking));
+  if (phase === 'closed' && !(goingOn && hostMode)) {
     return (
       <Shell>
         <Message
-          title="This meeting has ended"
-          body="The room for this meeting has closed. If you still need to talk, book a new time from the host's page."
+          title={goingOn ? 'The room for this meeting has closed' : 'This meeting has ended'}
+          body={`${
+            goingOn
+              ? 'The time for this meeting is up, so nobody can join it any more.'
+              : 'The room for this meeting has closed.'
+          } If you still need to talk, book a new time from the host's page.`}
         />
       </Shell>
     );
